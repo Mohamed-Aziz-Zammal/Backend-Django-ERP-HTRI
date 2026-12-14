@@ -216,6 +216,32 @@ class FuelRefill(models.Model):
             f"{self.odometer_reading.reading_datetime:%d/%m/%Y}"
         )
 
+    def clean(self):
+        super().clean()
+
+        if self.odometer_reading_id:
+            if self.odometer_reading.source != VehicleOdometerReading.Source.FUEL:
+                raise ValidationError({
+                    "odometer_reading": (
+                        "Le relevé kilométrique doit avoir pour origine "
+                        "Ravitaillement carburant."
+                    )
+                })
+
+        if self.liters is not None and self.liters <= 0:
+            raise ValidationError({
+                "liters": "La quantité de gasoil doit être supérieure à zéro."
+            })
+
+        if self.unit_price is not None and self.unit_price <= 0:
+            raise ValidationError({
+                "unit_price": "Le prix par litre doit être supérieur à zéro."
+            })
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
 
 
 class Trailer(models.Model):

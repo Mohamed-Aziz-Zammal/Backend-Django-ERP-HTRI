@@ -8,6 +8,8 @@ from .models import (
     MaintenanceCategory,
     MaintenanceIntervention,
     MaintenanceCostLine,
+    MaintenanceSetting,
+    OilChange,
 )
 
 
@@ -221,4 +223,59 @@ class MaintenanceCostLineAdmin(admin.ModelAdmin):
     search_fields = (
         "intervention__reference",
         "description",
+    )
+
+@admin.register(MaintenanceSetting)
+class MaintenanceSettingAdmin(admin.ModelAdmin):
+    list_display = (
+        "oil_change_interval_km",
+        "oil_change_warning_km",
+    )
+
+    fields = (
+        "oil_change_interval_km",
+        "oil_change_warning_km",
+    )
+
+    def has_add_permission(self, request):
+        return not MaintenanceSetting.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(OilChange)
+class OilChangeAdmin(admin.ModelAdmin):
+    list_display = (
+        "vehicle",
+        "odometer_reading",
+        "oil_type",
+        "quantity_liters",
+        "intervention",
+        "created_at",
+    )
+
+    list_filter = (
+        "vehicle",
+        "odometer_reading__reading_datetime",
+    )
+
+    search_fields = (
+        "vehicle__registration_number",
+        "intervention__reference",
+        "oil_type",
+    )
+
+    autocomplete_fields = (
+        "vehicle",
+        "odometer_reading",
+        "intervention",
+    )
+
+    readonly_fields = (
+        "created_at",
+    )
+
+    ordering = (
+        "-odometer_reading__reading_datetime",
     )

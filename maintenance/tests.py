@@ -345,3 +345,140 @@ class TireInspectionTests(TestCase):
                 inspected_by=self.user,
                 result=TireInspection.Result.REPARABLE
             )
+
+
+
+from decimal import Decimal
+
+from maintenance.models import (
+    MaintenanceSetting,
+    MaintenanceIntervention,
+    OilChange,
+)
+from maintenance.services import get_oil_change_status
+
+
+class OilChangeTests(TestCase):
+
+    def setUp(self):
+        self.vehicle = Vehicle.objects.create(
+            registration_number="TEST-OIL-001",
+            vehicle_type="Camion poids lourd",
+            axle_count=3,
+        )
+
+        self.now = timezone.now()
+
+        self.reading_before = VehicleOdometerReading.objects.create(
+            vehicle=self.vehicle,
+            reading_datetime=self.now - timedelta(days=10),
+            odometer_km=100000,
+            source=VehicleOdometerReading.Source.MANUAL,
+        )
+
+        self.reading_oil_change = VehicleOdometerReading.objects.create(
+            vehicle=self.vehicle,
+            reading_datetime=self.now,
+            odometer_km=110000,
+            source=VehicleOdometerReading.Source.MANUAL,
+        )
+
+        self.reading_current = VehicleOdometerReading.objects.create(
+            vehicle=self.vehicle,
+            reading_datetime=self.now + timedelta(days=10),
+            odometer_km=128000,
+            source=VehicleOdometerReading.Source.MANUAL,
+        )
+
+        MaintenanceSetting.objects.create(
+            oil_change_interval_km=20000,
+            oil_change_warning_km=2000,
+        )
+
+        self.intervention = MaintenanceIntervention.objects.create(
+            reference="TEST-OIL-MNT-001",
+            vehicle=self.vehicle,
+            intervention_date=self.now.date(),
+            odometer_km=110000,
+            description="Vidange moteur",
+            status=MaintenanceIntervention.Status.COMPLETED,
+        )
+
+        self.oil_change = OilChange.objects.create(
+            intervention=self.intervention,
+            vehicle=self.vehicle,
+            odometer_reading=self.reading_oil_change,
+            oil_type="15W40",
+            quantity_liters=Decimal("30.00"),
+        )
+
+    def test_default_interval_is_20000_km(self):
+        setting = MaintenanceSetting.get_solo()
+        self.assertEqual(setting.oil_change_interval_km, 20000)
+
+    def test_next_oil_change_is_calculated(self):
+        result = get_oil_change_status(self.vehicle)
+        self.assertEqual(result["next_due_km"], 130000)
+
+    def test_warning_when_remaining_km_is_2000(self):
+        result = get_oil_change_status(self.vehicle)
+        self.assertEqual(result["remaining_km"], 2000)
+        self.assertEqual(result["status"], "WARNING")
+
+    def test_due_when_interval_is_reached(self):
+        reading = VehicleOdometerReading.objects.create(
+            vehicle=self.vehicle,
+            reading_datetime=self.now + timedelta(days=20),
+            odometer_km=130000,
+            source=VehicleOdometerReading.Source.MANUAL,
+        )
+
+        result = get_oil_change_status(self.vehicle)
+        self.assertEqual(result["remaining_km"], 0)
+        self.assertEqual(result["status"], "DUE")
+
+    def test_overdue_after_interval(self):
+        VehicleOdometerReading.objects.create(
+            vehicle=self.vehicle,
+            reading_datetime=self.now + timedelta(days=20),
+            odometer_km=132000,
+            source=VehicleOdometerReading.Source.MANUAL,
+        )
+
+        result = get_oil_change_status(self.vehicle)
+        self.assertEqual(result["status"], "OVERDUE")
+
+    def test_setting_change_updates_next_due_km(self):
+        setting = MaintenanceSetting.get_solo()
+        setting.oil_change_interval_km = 15000
+        setting.save()
+
+        result = get_oil_change_status(self.vehicle)
+        self.assertEqual(result["next_due_km"], 125000)
+
+    def test_oil_change_rejects_reading_from_another_vehicle(self):
+        other_vehicle = Vehicle.objects.create(
+            registration_number="TEST-OIL-002",
+            vehicle_type="Camion poids lourd",
+            axle_count=3,
+        )
+
+        wrong_reading = VehicleOdometerReading.objects.create(
+            vehicle=other_vehicle,
+            reading_datetime=self.now,
+            odometer_km=50000,
+            source=VehicleOdometerReading.Source.MANUAL,
+        )
+
+        with self.assertRaises(ValidationError):
+            OilChange.objects.create(
+                intervention=self.intervention,
+                vehicle=self.vehicle,
+                odometer_reading=wrong_reading,
+            )
+
+    def test_oil_change_history_is_preserved(self):
+        self.assertEqual(
+            OilChange.objects.filter(vehicle=self.vehicle).count(),
+            1,
+        )

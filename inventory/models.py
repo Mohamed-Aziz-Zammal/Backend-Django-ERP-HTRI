@@ -1,5 +1,5 @@
 
-from django.db import models
+from django.db import models, transaction
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 
@@ -375,8 +375,34 @@ class PurchaseLine(models.Model):
                 })
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            purchase = Purchase.objects.select_for_update().get(
+                pk=self.purchase_id
+            )
+
+            if purchase.status != Purchase.Status.DRAFT:
+                raise ValidationError(
+                    "Impossible de modifier les lignes d'une facture "
+                    "validée ou annulée."
+                )
+
+            self.full_clean()
+            super().save(*args, **kwargs)
+
+
+    def delete(self, *args, **kwargs):
+        with transaction.atomic():
+            purchase = Purchase.objects.select_for_update().get(
+                pk=self.purchase_id
+            )
+
+            if purchase.status != Purchase.Status.DRAFT:
+                raise ValidationError(
+                    "Impossible de supprimer les lignes d'une facture "
+                    "validée ou annulée."
+                )
+
+            return super().delete(*args, **kwargs)
 
     def __str__(self):
         return f"{self.purchase.invoice_number} - {self.description}"

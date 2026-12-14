@@ -3,6 +3,7 @@ from django.db import models
 from django.db.models import Q
 from django.utils.functional import cached_property
 from django.conf import settings
+from django.core.exceptions import ValidationError
 
 class TireType(models.Model):
     name = models.CharField(
@@ -637,3 +638,114 @@ class MaintenanceCostLine(models.Model):
 
     def __str__(self):
         return f"{self.intervention.reference} - {self.description}"
+
+
+class MaintenanceSetting(models.Model):
+    oil_change_interval_km = models.PositiveIntegerField(
+        default=20000,
+        verbose_name="Duree entre vidanges (km)"
+    )
+
+    oil_change_warning_km = models.PositiveIntegerField(
+        default=2000,
+        verbose_name="Seuil d'alerte vidange (km)"
+    )
+
+    class Meta:
+        db_table = "maintenance_setting"
+        verbose_name = "Parametre de maintenance"
+        verbose_name_plural = "Parametres de maintenance"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def get_solo(cls):
+        obj, created = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return (
+            f"Vidange tous les {self.oil_change_interval_km:,} km"
+        )
+
+
+class OilChange(models.Model):
+    intervention = models.OneToOneField(
+        MaintenanceIntervention,
+        on_delete=models.PROTECT,
+        related_name="oil_change",
+        verbose_name="Intervention de maintenance"
+    )
+
+    vehicle = models.ForeignKey(
+        "fleet.Vehicle",
+        on_delete=models.PROTECT,
+        related_name="oil_changes",
+        verbose_name="Camion"
+    )
+
+    odometer_reading = models.ForeignKey(
+        "fleet.VehicleOdometerReading",
+        on_delete=models.PROTECT,
+        related_name="oil_changes",
+        verbose_name="Lecture kilometrique"
+    )
+
+    oil_type = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Type d'huile"
+    )
+
+    quantity_liters = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Quantite d'huile (litres)"
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "maintenance_oil_change"
+        ordering = ["-odometer_reading__reading_datetime"]
+        verbose_name = "Vidange"
+        verbose_name_plural = "Vidanges"
+
+    def clean(self):
+        super().clean()
+
+        if self.intervention_id and self.vehicle_id:
+            if self.intervention.vehicle_id != self.vehicle_id:
+                raise ValidationError(
+                    "L'intervention doit concerner le meme camion."
+                )
+
+        if self.odometer_reading_id and self.vehicle_id:
+            if self.odometer_reading.vehicle_id != self.vehicle_id:
+                raise ValidationError(
+                    "La lecture kilometrique doit appartenir au meme camion."
+                )
+
+        if self.intervention_id and self.odometer_reading_id:
+            if self.intervention.odometer_km is not None:
+                if self.intervention.odometer_km != self.odometer_reading.odometer_km:
+                    raise ValidationError(
+                        "Le kilometrage de l'intervention doit correspondre a la lecture."
+                    )
+
+        if self.quantity_liters is not None and self.quantity_liters <= 0:
+            raise ValidationError(
+                "La quantite d'huile doit etre superieure a zero."
+            )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Vidange - {self.vehicle} - {self.odometer_reading.odometer_km} km"

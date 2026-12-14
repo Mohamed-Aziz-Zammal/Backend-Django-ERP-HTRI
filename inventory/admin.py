@@ -69,6 +69,7 @@ class SupplierAdmin(admin.ModelAdmin):
     list_per_page = 25
 
 
+
 class PurchaseLineInline(admin.TabularInline):
     model = PurchaseLine
     extra = 1
@@ -84,6 +85,24 @@ class PurchaseLineInline(admin.TabularInline):
         "amount",
         "notes",
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and obj.status != Purchase.Status.DRAFT:
+            return self.fields
+        return ()
+
+    def has_add_permission(self, request, obj=None):
+        if obj and obj.status != Purchase.Status.DRAFT:
+            return False
+        return super().has_add_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj and obj.status != Purchase.Status.DRAFT:
+            return False
+        return super().has_delete_permission(request, obj)
+
+
+
 
 
 
