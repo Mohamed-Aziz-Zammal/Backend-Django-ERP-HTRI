@@ -2,6 +2,11 @@
 from django.db import models
 from django.core.exceptions import ValidationError
 from django.db.models import Max, Min
+import calendar
+from datetime import date, timedelta
+from decimal import Decimal
+from django.core.validators import MinValueValidator
+from django.utils import timezone
 
 
 class Vehicle(models.Model):
@@ -290,3 +295,92 @@ class Trailer(models.Model):
 
     def __str__(self):
         return self.registration_number
+
+
+def add_months(start_date, months=1):
+    """Add calendar months; clamp to the last day of the target month."""
+    month_index = start_date.month - 1 + months
+    year = start_date.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(start_date.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+class RoadTollPayment(models.Model):
+    """One road toll payment for one truck. History is never overwritten."""
+
+    ALERT_DAYS_BEFORE_EXPIRY = 5
+
+    class Status(models.TextChoices):
+        VALID = "VALID", "Valide"
+        EXPIRING_SOON = "EXPIRING_SOON", "Expire bientôt"
+        EXPIRED = "EXPIRED", "Expiré",
+        NO_PAYMENT = "NO_PAYMENT", "Aucun paiement"
+
+    vehicle = models.ForeignKey(
+        "fleet.Vehicle",
+        on_delete=models.PROTECT,
+        related_name="road_toll_payments",
+        verbose_name="Camion"
+    )
+    payment_date = models.DateField(
+        verbose_name="Date de paiement"
+    )
+    amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+        verbose_name="Montant (TND)"
+    )
+    duration_months = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        verbose_name="Durée (mois)"
+    )
+    valid_from = models.DateField(
+        editable=False,
+        verbose_name="Début de validité"
+    )
+    valid_until = models.DateField(
+        editable=False,
+        verbose_name="Fin de validité"
+    )
+    reference = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Référence / N° reçu"
+    )
+    notes = models.TextField(
+        blank=True,
+        verbose_name="Observations"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "fleet_road_toll_payment"
+        ordering = ["-payment_date", "-id"]
+        verbose_name = "Paiement droit de passage"
+        verbose_name_plural = "Paiements droit de passage"
+
+    def save(self, *args, **kwargs):
+        self.valid_from = self.payment_date
+        self.valid_until = add_months(self.payment_date, self.duration_months)
+        super().save(*args, **kwargs)
+
+    @property
+    def alert_start_date(self):
+        return self.valid_until - timedelta(days=self.ALERT_DAYS_BEFORE_EXPIRY)
+
+    def get_status(self, today=None):
+        today = today or timezone.localdate()
+        if today > self.valid_until:
+            return self.Status.EXPIRED
+        if today >= self.alert_start_date:
+            return self.Status.EXPIRING_SOON
+        return self.Status.VALID
+
+    def __str__(self):
+        return (
+            f"{self.vehicle.registration_number} - "
+            f"{self.payment_date:%d/%m/%Y} - {self.amount} TND"
+        )

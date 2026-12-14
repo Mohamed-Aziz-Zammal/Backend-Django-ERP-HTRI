@@ -5,7 +5,8 @@ from decimal import Decimal
 from django.db.models import Sum
 from django.utils import timezone
 
-from fleet.models import Vehicle, VehicleOdometerReading, FuelRefill
+
+from fleet.models import Vehicle, VehicleOdometerReading, FuelRefill, RoadTollPayment
 
 
 def get_fuel_report(date_from=None, date_to=None, vehicle_id=None):
@@ -136,3 +137,90 @@ def get_fuel_report(date_from=None, date_to=None, vehicle_id=None):
             "total_km": total_km,
         },
     }
+
+def _build_road_toll_row(vehicle, payment, today):
+    if payment is None:
+        status = RoadTollPayment.Status.NO_PAYMENT
+        return {
+            "vehicle_id": vehicle.id,
+            "registration_number": vehicle.registration_number,
+            "status": status,
+            "status_label": status.label,
+            "last_payment": None,
+            "valid_until": None,
+            "alert_start_date": None,
+            "days_remaining": None,
+        }
+
+    status = payment.get_status(today)
+
+    return {
+        "vehicle_id": vehicle.id,
+        "registration_number": vehicle.registration_number,
+        "status": status,
+        "status_label": status.label,
+        "last_payment": payment,
+        "valid_until": payment.valid_until,
+        "alert_start_date": payment.alert_start_date,
+        "days_remaining": (payment.valid_until - today).days,
+    }
+
+
+def get_road_toll_status(vehicle, today=None):
+    today = today or timezone.localdate()
+
+    payment = (
+        RoadTollPayment.objects
+        .filter(vehicle=vehicle, valid_from__lte=today)
+        .order_by("-valid_until", "-id")
+        .first()
+    )
+
+    return _build_road_toll_row(vehicle, payment, today)
+
+
+def get_road_toll_overview(today=None):
+    today = today or timezone.localdate()
+
+    latest_by_vehicle = {}
+
+    payments = (
+        RoadTollPayment.objects
+        .filter(valid_from__lte=today)
+        .order_by("vehicle_id", "-valid_until", "-id")
+    )
+
+    for payment in payments:
+        latest_by_vehicle.setdefault(payment.vehicle_id, payment)
+
+    return [
+        _build_road_toll_row(vehicle, latest_by_vehicle.get(vehicle.id), today)
+        for vehicle in Vehicle.objects.order_by("registration_number")
+    ]
+
+
+def get_road_toll_attention_list(today=None, include_no_payment=True):
+    Status = RoadTollPayment.Status
+
+    priority = {
+        Status.EXPIRED: 0,
+        Status.EXPIRING_SOON: 1,
+        Status.NO_PAYMENT: 2,
+    }
+
+    rows = [
+        row
+        for row in get_road_toll_overview(today)
+        if row["status"] in priority
+        and (include_no_payment or row["status"] != Status.NO_PAYMENT)
+    ]
+
+    rows.sort(
+        key=lambda row: (
+            priority[row["status"]],
+            row["days_remaining"] if row["days_remaining"] is not None else 0,
+            row["registration_number"],
+        )
+    )
+
+    return rows
