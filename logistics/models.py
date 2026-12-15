@@ -1,6 +1,8 @@
 
 from django.db import models
+from django.conf import settings
 from customers.models import Customer
+from django.utils import timezone
 
 
 class Dossier(models.Model):
@@ -52,6 +54,13 @@ class Booking(models.Model):
 
 
 class Container(models.Model):
+
+    class Status(models.TextChoices):
+        EMPTY_IN_STORAGE = "EMPTY_IN_STORAGE", "Vide au dépôt"
+        OUT_FOR_LOADING = "OUT_FOR_LOADING", "Sorti pour chargement"
+        LOADED = "LOADED", "Chargé"
+        SHIPPED = "SHIPPED", "Expédié"
+
     container_number = models.CharField(
         max_length=20,
         unique=True,
@@ -62,7 +71,20 @@ class Container(models.Model):
         blank=True,
         verbose_name="Type de conteneur"
     )
-    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(
+        max_length=30,
+        choices=Status.choices,
+        default=Status.EMPTY_IN_STORAGE,
+        verbose_name="Statut actuel"
+    )
+    status_updated_at = models.DateTimeField(
+        default=timezone.now,
+        verbose_name="Date de dernière modification du statut"
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Date de création"
+    )
 
     class Meta:
         db_table = "logistics_container"
@@ -74,23 +96,76 @@ class Container(models.Model):
         return self.container_number
 
 
+class ContainerMovement(models.Model):
+    container = models.ForeignKey(
+        Container,
+        on_delete=models.PROTECT,
+        related_name="movements",
+        verbose_name="Conteneur"
+    )
+    previous_status = models.CharField(
+        max_length=30,
+        choices=Container.Status.choices,
+        verbose_name="Statut précédent"
+    )
+    new_status = models.CharField(
+        max_length=30,
+        choices=Container.Status.choices,
+        verbose_name="Nouveau statut"
+    )
+    moved_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Date du mouvement"
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="container_movements",
+        verbose_name="Utilisateur"
+    )
+    notes = models.TextField(
+        blank=True,
+        verbose_name="Observations"
+    )
+
+    class Meta:
+        db_table = "logistics_container_movement"
+        verbose_name = "Mouvement de conteneur"
+        verbose_name_plural = "Mouvements des conteneurs"
+        ordering = ["-moved_at"]
+
+    def __str__(self):
+        return (
+            f"{self.container.container_number}: "
+            f"{self.get_previous_status_display()} → "
+            f"{self.get_new_status_display()}"
+        )
+
+
 class BookingContainer(models.Model):
     booking = models.ForeignKey(
         Booking,
         on_delete=models.PROTECT,
-        related_name="booking_containers"
+        related_name="booking_containers",
+        verbose_name="Booking"
     )
     container = models.ForeignKey(
         Container,
         on_delete=models.PROTECT,
-        related_name="booking_history"
+        related_name="booking_history",
+        verbose_name="Conteneur"
     )
     seal_number = models.CharField(
         max_length=100,
         blank=True,
         verbose_name="Numéro de scellé"
     )
-    assigned_at = models.DateTimeField(auto_now_add=True)
+    assigned_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Date d'affectation"
+    )
 
     class Meta:
         db_table = "logistics_booking_container"
@@ -104,7 +179,7 @@ class BookingContainer(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.booking.booking_reference} - {self.container.container_number}"
-
-
-# Create your models here.
+        return (
+            f"{self.booking.booking_reference} - "
+            f"{self.container.container_number}"
+        )
