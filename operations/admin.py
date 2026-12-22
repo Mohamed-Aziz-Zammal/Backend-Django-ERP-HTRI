@@ -7,7 +7,7 @@ from .models import TransportOperation
 class TransportOperationAdmin(admin.ModelAdmin):
     list_display = (
         "bt_number",
-        "operation_date",
+        "planned_start_at",
         "operation_type",
         "container",
         "vehicle",
@@ -19,7 +19,7 @@ class TransportOperationAdmin(admin.ModelAdmin):
 
     list_filter = (
         "operation_type",
-        "operation_date",
+        "planned_start_at",
     )
 
     search_fields = (
@@ -32,8 +32,8 @@ class TransportOperationAdmin(admin.ModelAdmin):
         "destination",
     )
 
-    date_hierarchy = "operation_date"
+    date_hierarchy = "planned_start_at"
 
-    ordering = ("-operation_date",)
+    ordering = ("-planned_start_at",)
 
     list_per_page = 25
