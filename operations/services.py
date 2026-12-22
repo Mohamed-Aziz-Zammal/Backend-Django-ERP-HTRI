@@ -1,0 +1,165 @@
+
+from functools import reduce
+from operator import or_
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+
+from fleet.models import Driver, Trailer, Vehicle
+
+from .models import OperationHistory, TransportOperation
+
+
+# Only these statuses reserve a vehicle, a driver and a trailer.
+# PLANNED operations have no resources, and COMPLETED / CANCELLED
+# operations have released them.
+RESERVING_STATUSES = (
+    TransportOperation.Status.ASSIGNED,
+    TransportOperation.Status.IN_PROGRESS,
+)
+
+
+def find_resource_conflicts(
+    *,
+    start,
+    end,
+    vehicle=None,
+    driver=None,
+    trailer=None,
+    exclude_operation_id=None,
+):
+    """
+    Return the operations that reserve the same vehicle, driver or trailer
+    during [start, end).
+
+    Two periods overlap when each one starts before the other ends, so an
+    operation that ends exactly when another one starts is not a conflict.
+    Operations without planned_end_at (created before the workflow
+    existed) are ignored.
+    """
+    resource_filters = []
+
+    if vehicle is not None:
+        resource_filters.append(Q(vehicle=vehicle))
+    if driver is not None:
+        resource_filters.append(Q(driver=driver))
+    if trailer is not None:
+        resource_filters.append(Q(trailer=trailer))
+
+    if not resource_filters:
+        return TransportOperation.objects.none()
+
+    conflicts = TransportOperation.objects.filter(
+        reduce(or_, resource_filters),
+        status__in=RESERVING_STATUSES,
+        planned_end_at__isnull=False,
+        planned_start_at__lt=end,
+        planned_end_at__gt=start,
+    )
+
+    if exclude_operation_id is not None:
+        conflicts = conflicts.exclude(pk=exclude_operation_id)
+
+    return conflicts
+
+
+@transaction.atomic
+def assign_resources(
+    operation_id,
+    *,
+    vehicle,
+    driver,
+    planned_end_at,
+    trailer=None,
+    changed_by=None,
+    notes="",
+):
+    """
+    PLANNED -> ASSIGNED: set vehicle, driver, optional trailer and the
+    planned end, after checking that none of them is already reserved
+    during the same period.
+    """
+    operation = (
+        TransportOperation.objects
+        .select_for_update()
+        .get(pk=operation_id)
+    )
+
+    if operation.status != TransportOperation.Status.PLANNED:
+        raise ValidationError(
+            "Seule une opération planifiée peut être affectée."
+        )
+
+    if planned_end_at <= operation.planned_start_at:
+        raise ValidationError(
+            "La date de fin prévue doit être postérieure "
+            "à la date de début."
+        )
+
+    # Lock the resources in a fixed order. Two dispatchers assigning the
+    # same truck at the same time are serialized here, so the conflict
+    # check below cannot be bypassed by a race condition.
+    Vehicle.objects.select_for_update().get(pk=vehicle.pk)
+    Driver.objects.select_for_update().get(pk=driver.pk)
+    if trailer is not None:
+        Trailer.objects.select_for_update().get(pk=trailer.pk)
+
+    conflicts = find_resource_conflicts(
+        start=operation.planned_start_at,
+        end=planned_end_at,
+        vehicle=vehicle,
+        driver=driver,
+        trailer=trailer,
+        exclude_operation_id=operation.pk,
+    )
+
+    messages = []
+    for other in conflicts:
+        if other.vehicle_id == vehicle.pk:
+            messages.append(
+                f"Camion {vehicle} déjà affecté à l'opération "
+                f"{other.bt_number} sur cette période."
+            )
+        if other.driver_id == driver.pk:
+            messages.append(
+                f"Chauffeur {driver} déjà affecté à l'opération "
+                f"{other.bt_number} sur cette période."
+            )
+        if trailer is not None and other.trailer_id == trailer.pk:
+            messages.append(
+                f"Remorque {trailer} déjà affectée à l'opération "
+                f"{other.bt_number} sur cette période."
+            )
+
+    if messages:
+        raise ValidationError(messages)
+
+    previous_status = operation.status
+
+    operation.vehicle = vehicle
+    operation.driver = driver
+    operation.trailer = trailer
+    operation.planned_end_at = planned_end_at
+    operation.status = TransportOperation.Status.ASSIGNED
+    operation.full_clean()
+    operation.save(
+        update_fields=[
+            "vehicle",
+            "driver",
+            "trailer",
+            "planned_end_at",
+            "status",
+            "updated_at",
+        ]
+    )
+
+    OperationHistory.objects.create(
+        operation=operation,
+        previous_status=previous_status,
+        new_status=operation.status,
+        changed_by=changed_by,
+        notes=notes,
+    )
+
+    return operation
