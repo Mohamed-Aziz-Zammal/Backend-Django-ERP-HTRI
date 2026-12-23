@@ -8,6 +8,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from fleet.models import Driver, Trailer, Vehicle
+from logistics.models import Container
+from logistics.services import change_container_status
 
 from .models import OperationHistory, TransportOperation
 
@@ -19,6 +21,65 @@ RESERVING_STATUSES = (
     TransportOperation.Status.ASSIGNED,
     TransportOperation.Status.IN_PROGRESS,
 )
+
+
+_Flow = TransportOperation.Flow
+_Type = TransportOperation.OperationType
+_Container = Container.Status
+
+# (flow, operation_type) -> {event: (status required before, new status)}
+# The container must have the required status for the event to happen,
+# and it is moved to the new status in the same transaction.
+# Combinations that are not listed never touch the container.
+CONTAINER_STATUS_RULES = {
+    # Empty container goes from the depot to the customer for loading.
+    (_Flow.EXPORT, _Type.DELIVERY): {
+        "start": (_Container.EMPTY_IN_STORAGE, _Container.OUT_FOR_LOADING),
+    },
+    # Loaded container goes from the customer to the port.
+    (_Flow.EXPORT, _Type.PICKUP): {
+        "start": (_Container.OUT_FOR_LOADING, _Container.LOADED),
+        "complete": (_Container.LOADED, _Container.SHIPPED),
+    },
+}
+
+
+def _apply_container_rule(operation, event, changed_by):
+    """
+    Move the container according to CONTAINER_STATUS_RULES.
+    Returns (status_before, status_after), or (None, None) when the
+    operation does not change the container for this event.
+    """
+    rule = CONTAINER_STATUS_RULES.get(
+        (operation.flow, operation.operation_type), {}
+    ).get(event)
+
+    if rule is None:
+        return None, None
+
+    required_status, new_status = rule
+
+    container = (
+        Container.objects
+        .select_for_update()
+        .get(pk=operation.container_id)
+    )
+
+    if container.status != required_status:
+        raise ValidationError(
+            f"Le conteneur {container.container_number} doit avoir le "
+            f"statut « {Container.Status(required_status).label} » "
+            f"(statut actuel : « {container.get_status_display()} »)."
+        )
+
+    change_container_status(
+        container_id=container.pk,
+        new_status=new_status,
+        user=changed_by,
+        notes=f"Opération {operation.bt_number}",
+    )
+
+    return required_status, new_status
 
 
 def find_resource_conflicts(
@@ -166,7 +227,6 @@ def assign_resources(
     return operation
 
 
-
 def _transition(
     operation_id,
     *,
@@ -175,11 +235,13 @@ def _transition(
     error_message,
     changed_by,
     notes,
+    container_event=None,
     **changes,
 ):
     """
     Move an operation to a new status, apply the given field changes,
-    validate everything and record the change in OperationHistory.
+    validate everything, move the container when a rule applies, and
+    record the change in OperationHistory.
     Must be called inside a transaction.
     """
     operation = (
@@ -198,12 +260,21 @@ def _transition(
     operation.status = new_status
 
     operation.full_clean()
+
+    container_before, container_after = (None, None)
+    if container_event:
+        container_before, container_after = _apply_container_rule(
+            operation, container_event, changed_by
+        )
+
     operation.save(update_fields=[*changes, "status", "updated_at"])
 
     OperationHistory.objects.create(
         operation=operation,
         previous_status=previous_status,
         new_status=new_status,
+        container_status_before=container_before,
+        container_status_after=container_after,
         changed_by=changed_by,
         notes=notes,
     )
@@ -227,6 +298,7 @@ def start_operation(
         error_message="Seule une opération affectée peut être démarrée.",
         changed_by=changed_by,
         notes=notes,
+        container_event="start",
         actual_started_at=started_at or timezone.now(),
     )
 
@@ -247,6 +319,7 @@ def complete_operation(
         error_message="Seule une opération en cours peut être terminée.",
         changed_by=changed_by,
         notes=notes,
+        container_event="complete",
         actual_ended_at=ended_at or timezone.now(),
     )
 
