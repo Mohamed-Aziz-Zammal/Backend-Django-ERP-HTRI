@@ -5,6 +5,7 @@ from operator import or_
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from fleet.models import Driver, Trailer, Vehicle
 
@@ -163,3 +164,115 @@ def assign_resources(
     )
 
     return operation
+
+
+
+def _transition(
+    operation_id,
+    *,
+    allowed_from,
+    new_status,
+    error_message,
+    changed_by,
+    notes,
+    **changes,
+):
+    """
+    Move an operation to a new status, apply the given field changes,
+    validate everything and record the change in OperationHistory.
+    Must be called inside a transaction.
+    """
+    operation = (
+        TransportOperation.objects
+        .select_for_update()
+        .get(pk=operation_id)
+    )
+
+    if operation.status not in allowed_from:
+        raise ValidationError(error_message)
+
+    previous_status = operation.status
+
+    for field, value in changes.items():
+        setattr(operation, field, value)
+    operation.status = new_status
+
+    operation.full_clean()
+    operation.save(update_fields=[*changes, "status", "updated_at"])
+
+    OperationHistory.objects.create(
+        operation=operation,
+        previous_status=previous_status,
+        new_status=new_status,
+        changed_by=changed_by,
+        notes=notes,
+    )
+
+    return operation
+
+
+@transaction.atomic
+def start_operation(
+    operation_id,
+    *,
+    started_at=None,
+    changed_by=None,
+    notes="",
+):
+    """ASSIGNED -> IN_PROGRESS. started_at defaults to now."""
+    return _transition(
+        operation_id,
+        allowed_from=(TransportOperation.Status.ASSIGNED,),
+        new_status=TransportOperation.Status.IN_PROGRESS,
+        error_message="Seule une opération affectée peut être démarrée.",
+        changed_by=changed_by,
+        notes=notes,
+        actual_started_at=started_at or timezone.now(),
+    )
+
+
+@transaction.atomic
+def complete_operation(
+    operation_id,
+    *,
+    ended_at=None,
+    changed_by=None,
+    notes="",
+):
+    """IN_PROGRESS -> COMPLETED. ended_at defaults to now."""
+    return _transition(
+        operation_id,
+        allowed_from=(TransportOperation.Status.IN_PROGRESS,),
+        new_status=TransportOperation.Status.COMPLETED,
+        error_message="Seule une opération en cours peut être terminée.",
+        changed_by=changed_by,
+        notes=notes,
+        actual_ended_at=ended_at or timezone.now(),
+    )
+
+
+@transaction.atomic
+def cancel_operation(
+    operation_id,
+    *,
+    changed_by=None,
+    notes="",
+):
+    """
+    PLANNED or ASSIGNED -> CANCELLED. Resources stay on the record for
+    history, but a cancelled operation no longer reserves them.
+    An operation that is already in progress cannot be cancelled in V1.
+    """
+    return _transition(
+        operation_id,
+        allowed_from=(
+            TransportOperation.Status.PLANNED,
+            TransportOperation.Status.ASSIGNED,
+        ),
+        new_status=TransportOperation.Status.CANCELLED,
+        error_message=(
+            "Seule une opération planifiée ou affectée peut être annulée."
+        ),
+        changed_by=changed_by,
+        notes=notes,
+    )
