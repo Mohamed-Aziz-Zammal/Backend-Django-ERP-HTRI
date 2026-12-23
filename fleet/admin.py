@@ -61,6 +61,7 @@ class VehicleOdometerReadingAdmin(admin.ModelAdmin):
 
 
 
+
 @admin.register(FuelRefill)
 class FuelRefillAdmin(admin.ModelAdmin):
 
@@ -70,9 +71,11 @@ class FuelRefillAdmin(admin.ModelAdmin):
         "liters",
         "unit_price",
         "total_cost",
+        "is_full_tank",
     )
 
     list_filter = (
+        "is_full_tank",
         "odometer_reading__reading_datetime",
         "driver",
     )
@@ -88,11 +91,17 @@ class FuelRefillAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ("Informations du ravitaillement", {
+            "description": (
+                "Cochez Plein du réservoir uniquement lorsque "
+                "le réservoir est complètement rempli. "
+                "Ce repère sert au calcul de la consommation réelle."
+            ),
             "fields": (
                 "odometer_reading",
                 "driver",
                 "liters",
                 "unit_price",
+                "is_full_tank",
             )
         }),
         ("Informations fournisseur", {
@@ -108,6 +117,7 @@ class FuelRefillAdmin(admin.ModelAdmin):
             )
         }),
     )
+
 
 class RoadTollStatusFilter(admin.SimpleListFilter):
     title = "Droit de passage"

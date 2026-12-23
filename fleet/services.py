@@ -138,6 +138,156 @@ def get_fuel_report(date_from=None, date_to=None, vehicle_id=None):
         },
     }
 
+
+def get_full_tank_consumption_report(
+    date_from=None,
+    date_to=None,
+    vehicle_id=None,
+):
+    """
+    Calcule la consommation réelle entre deux pleins successifs.
+
+    Le premier plein définit le point de départ.
+    Les ravitaillements suivants, partiels ou complets,
+    sont additionnés jusqu'au plein complet suivant.
+    """
+
+    if date_from and date_to and date_from > date_to:
+        raise ValueError(
+            "La date de début doit être antérieure ou égale à la date de fin."
+        )
+
+    refills = FuelRefill.objects.select_related(
+        "odometer_reading",
+        "odometer_reading__vehicle",
+    )
+
+    if vehicle_id:
+        refills = refills.filter(
+            odometer_reading__vehicle_id=vehicle_id
+        )
+
+    refills = refills.order_by(
+        "odometer_reading__vehicle_id",
+        "odometer_reading__reading_datetime",
+        "id",
+    )
+
+    refills_by_vehicle = {}
+
+    for refill in refills:
+        vehicle = refill.odometer_reading.vehicle
+        refills_by_vehicle.setdefault(vehicle.id, {
+            "vehicle": vehicle,
+            "refills": [],
+        })
+        refills_by_vehicle[vehicle.id]["refills"].append(refill)
+
+    vehicles_report = []
+    total_liters = Decimal("0.00")
+    total_km = 0
+    total_cycles = 0
+
+    for data in refills_by_vehicle.values():
+        vehicle = data["vehicle"]
+        vehicle_refills = data["refills"]
+
+        full_tank_indexes = [
+            index
+            for index, refill in enumerate(vehicle_refills)
+            if refill.is_full_tank
+        ]
+
+        cycles = []
+
+        for position in range(1, len(full_tank_indexes)):
+            start_index = full_tank_indexes[position - 1]
+            end_index = full_tank_indexes[position]
+
+            start_refill = vehicle_refills[start_index]
+            end_refill = vehicle_refills[end_index]
+
+            start_reading = start_refill.odometer_reading
+            end_reading = end_refill.odometer_reading
+
+            cycle_refills = vehicle_refills[
+                start_index + 1:end_index + 1
+            ]
+
+            cycle_liters = sum(
+                (refill.liters for refill in cycle_refills),
+                Decimal("0.00"),
+            )
+
+            kilometers = (
+                end_reading.odometer_km - start_reading.odometer_km
+            )
+
+            consumption = None
+            status = "COMPLETED"
+
+            if kilometers <= 0:
+                status = "INVALID_DISTANCE"
+            else:
+                consumption = (
+                    cycle_liters * Decimal("100")
+                    / Decimal(kilometers)
+                ).quantize(Decimal("0.01"))
+
+            closing_date = timezone.localdate(
+                end_reading.reading_datetime
+            )
+
+            if date_from and closing_date < date_from:
+                continue
+
+            if date_to and closing_date > date_to:
+                continue
+
+            cycles.append({
+                "start_date": start_reading.reading_datetime,
+                "end_date": end_reading.reading_datetime,
+                "odometer_start": start_reading.odometer_km,
+                "odometer_end": end_reading.odometer_km,
+                "kilometers": kilometers,
+                "refill_count": len(cycle_refills),
+                "total_liters": cycle_liters,
+                "consumption_l_per_100km": consumption,
+                "status": status,
+            })
+
+            if status == "COMPLETED":
+                total_liters += cycle_liters
+                total_km += kilometers
+                total_cycles += 1
+
+        if cycles:
+            vehicles_report.append({
+                "vehicle_id": vehicle.id,
+                "registration_number": vehicle.registration_number,
+                "cycles": cycles,
+            })
+
+    average_consumption = None
+
+    if total_km > 0:
+        average_consumption = (
+            total_liters * Decimal("100") / Decimal(total_km)
+        ).quantize(Decimal("0.01"))
+
+    return {
+        "date_from": date_from,
+        "date_to": date_to,
+        "vehicles": vehicles_report,
+        "totals": {
+            "completed_cycles": total_cycles,
+            "total_liters": total_liters,
+            "total_km": total_km,
+            "average_consumption_l_per_100km": average_consumption,
+        },
+    }
+
+
 def _build_road_toll_row(vehicle, payment, today):
     if payment is None:
         status = RoadTollPayment.Status.NO_PAYMENT

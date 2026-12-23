@@ -24,6 +24,14 @@ class Vehicle(models.Model):
         blank=True,
         verbose_name="Nombre d'essieux"
     )
+    average_consumption_l_per_100km = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.01"))],
+        verbose_name="Consommation moyenne (L/100 km)"
+    )
 
     class Meta:
         db_table = "fleet_vehicle"
@@ -177,6 +185,11 @@ class FuelRefill(models.Model):
         verbose_name="Quantité de gasoil (L)"
     )
 
+    is_full_tank = models.BooleanField(
+        default=False,
+        verbose_name="Plein du réservoir"
+    )
+
     unit_price = models.DecimalField(
         max_digits=10,
         decimal_places=3,
@@ -247,7 +260,55 @@ class FuelRefill(models.Model):
         self.full_clean()
         super().save(*args, **kwargs)
 
+class FuelStockOpening(models.Model):
+    vehicle = models.OneToOneField(
+        "fleet.Vehicle",
+        on_delete=models.PROTECT,
+        related_name="fuel_stock_opening",
+        verbose_name="Camion"
+    )
 
+    odometer_reading = models.OneToOneField(
+        "fleet.VehicleOdometerReading",
+        on_delete=models.PROTECT,
+        related_name="fuel_stock_opening",
+        verbose_name="Relevé kilométrique initial"
+    )
+
+    initial_liters = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
+        verbose_name="Stock initial de carburant (L)"
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "fleet_fuel_stock_opening"
+        verbose_name = "Stock initial de carburant"
+        verbose_name_plural = "Stocks initiaux de carburant"
+
+    def clean(self):
+        super().clean()
+
+        if self.vehicle_id and self.odometer_reading_id:
+            if self.vehicle_id != self.odometer_reading.vehicle_id:
+                raise ValidationError({
+                    "odometer_reading": (
+                        "Le relevé kilométrique doit appartenir au même camion."
+                    )
+                })
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return (
+            f"{self.vehicle.registration_number} - "
+            f"{self.initial_liters} L"
+        )
 
 class Trailer(models.Model):
 

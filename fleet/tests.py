@@ -276,3 +276,228 @@ class FuelReportTests(TestCase):
                 date_from=self.base_datetime.date() + timedelta(days=2),
                 date_to=self.base_datetime.date() + timedelta(days=1),
             )
+
+
+
+class FullTankConsumptionTests(TestCase):
+
+    def setUp(self):
+        self.vehicle = Vehicle.objects.create(
+            registration_number="TEST-FULL-001",
+            vehicle_type="Camion poids lourd",
+            axle_count=3,
+        )
+
+        self.other_vehicle = Vehicle.objects.create(
+            registration_number="TEST-FULL-002",
+            vehicle_type="Camion poids lourd",
+            axle_count=3,
+        )
+
+        self.base_datetime = timezone.make_aware(
+            timezone.datetime(2026, 12, 10, 8, 0)
+        )
+
+    def create_refill(
+        self,
+        vehicle,
+        days,
+        kilometers,
+        liters,
+        is_full_tank=False,
+    ):
+        reading = VehicleOdometerReading.objects.create(
+            vehicle=vehicle,
+            reading_datetime=self.base_datetime + timedelta(days=days),
+            odometer_km=kilometers,
+            source=VehicleOdometerReading.Source.FUEL,
+        )
+
+        return FuelRefill.objects.create(
+            odometer_reading=reading,
+            liters=Decimal(liters),
+            unit_price=Decimal("1.700"),
+            is_full_tank=is_full_tank,
+        )
+
+    def get_report(self, **kwargs):
+        from fleet.services import get_full_tank_consumption_report
+
+        return get_full_tank_consumption_report(**kwargs)
+
+    def test_first_full_tank_is_only_a_baseline(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+
+        report = self.get_report()
+
+        self.assertEqual(report["vehicles"], [])
+        self.assertEqual(report["totals"]["completed_cycles"], 0)
+        self.assertIsNone(
+            report["totals"]["average_consumption_l_per_100km"]
+        )
+
+    def test_partial_refills_are_included_until_next_full_tank(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+        self.create_refill(
+            self.vehicle, 1, 100500, "40.00"
+        )
+        self.create_refill(
+            self.vehicle, 2, 101000, "30.00"
+        )
+        self.create_refill(
+            self.vehicle, 3, 102000, "50.00", True
+        )
+
+        report = self.get_report()
+        cycle = report["vehicles"][0]["cycles"][0]
+
+        self.assertEqual(cycle["kilometers"], 2000)
+        self.assertEqual(cycle["refill_count"], 3)
+        self.assertEqual(cycle["total_liters"], Decimal("120.00"))
+        self.assertEqual(
+            cycle["consumption_l_per_100km"],
+            Decimal("6.00"),
+        )
+        self.assertEqual(cycle["status"], "COMPLETED")
+
+    def test_multiple_consecutive_cycles_are_calculated(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+        self.create_refill(
+            self.vehicle, 1, 100500, "20.00"
+        )
+        self.create_refill(
+            self.vehicle, 2, 101000, "40.00", True
+        )
+        self.create_refill(
+            self.vehicle, 3, 101500, "30.00"
+        )
+        self.create_refill(
+            self.vehicle, 4, 102000, "50.00", True
+        )
+
+        report = self.get_report()
+        cycles = report["vehicles"][0]["cycles"]
+
+        self.assertEqual(len(cycles), 2)
+        self.assertEqual(
+            cycles[0]["consumption_l_per_100km"],
+            Decimal("6.00"),
+        )
+        self.assertEqual(
+            cycles[1]["consumption_l_per_100km"],
+            Decimal("8.00"),
+        )
+        self.assertEqual(report["totals"]["completed_cycles"], 2)
+        self.assertEqual(report["totals"]["total_liters"], Decimal("140.00"))
+        self.assertEqual(report["totals"]["total_km"], 2000)
+        self.assertEqual(
+            report["totals"]["average_consumption_l_per_100km"],
+            Decimal("7.00"),
+        )
+
+    def test_vehicles_are_calculated_independently(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+        self.create_refill(
+            self.vehicle, 2, 101000, "60.00", True
+        )
+
+        self.create_refill(
+            self.other_vehicle, 0, 200000, "50.00", True
+        )
+        self.create_refill(
+            self.other_vehicle, 2, 202000, "100.00", True
+        )
+
+        report = self.get_report()
+
+        self.assertEqual(len(report["vehicles"]), 2)
+
+        results = {
+            item["registration_number"]: item["cycles"][0][
+                "consumption_l_per_100km"
+            ]
+            for item in report["vehicles"]
+        }
+
+        self.assertEqual(
+            results["TEST-FULL-001"],
+            Decimal("6.00"),
+        )
+        self.assertEqual(
+            results["TEST-FULL-002"],
+            Decimal("5.00"),
+        )
+
+    def test_date_filter_uses_closing_full_tank_date(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+        self.create_refill(
+            self.vehicle, 2, 101000, "40.00"
+        )
+        self.create_refill(
+            self.vehicle, 3, 102000, "50.00", True
+        )
+
+        closing_date = (
+            self.base_datetime + timedelta(days=3)
+        ).date()
+
+        report = self.get_report(
+            date_from=closing_date,
+            date_to=closing_date,
+        )
+
+        self.assertEqual(len(report["vehicles"]), 1)
+
+        cycle = report["vehicles"][0]["cycles"][0]
+
+        self.assertEqual(cycle["odometer_start"], 100000)
+        self.assertEqual(cycle["odometer_end"], 102000)
+        self.assertEqual(cycle["total_liters"], Decimal("90.00"))
+
+    def test_equal_odometer_values_produce_invalid_distance(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+        self.create_refill(
+            self.vehicle, 2, 100000, "50.00", True
+        )
+
+        report = self.get_report()
+        cycle = report["vehicles"][0]["cycles"][0]
+
+        self.assertEqual(cycle["status"], "INVALID_DISTANCE")
+        self.assertIsNone(cycle["consumption_l_per_100km"])
+        self.assertEqual(report["totals"]["completed_cycles"], 0)
+
+    def test_vehicle_filter_returns_only_requested_vehicle(self):
+        self.create_refill(
+            self.vehicle, 0, 100000, "50.00", True
+        )
+        self.create_refill(
+            self.vehicle, 2, 101000, "60.00", True
+        )
+
+        self.create_refill(
+            self.other_vehicle, 0, 200000, "50.00", True
+        )
+        self.create_refill(
+            self.other_vehicle, 2, 202000, "100.00", True
+        )
+
+        report = self.get_report(vehicle_id=self.vehicle.id)
+
+        self.assertEqual(len(report["vehicles"]), 1)
+        self.assertEqual(
+            report["vehicles"][0]["registration_number"],
+            "TEST-FULL-001",
+        )
