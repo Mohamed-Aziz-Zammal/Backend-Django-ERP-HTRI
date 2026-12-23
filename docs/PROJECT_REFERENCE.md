@@ -1,11 +1,11 @@
 # HTRI ERP — المرجع الشامل الموحّد
  
-**آخر تحديث:** 15 ديسمبر 2026
+**آخر تحديث:** 23 ديسمبر 2026
 **المسار المحلي:** `S:\HTRI_ERP`
 **المستودع:** https://github.com/Mohamed-Aziz-Zammal/Backend-Django-ERP-HTRI
 **الوضع:** MVP — Backend أولاً (Django + PostgreSQL)، بدون React ولا REST API حالياً.
  
-> هذا الملف يجمع المرجع الشامل (13 ديسمبر) وتقرير التقدّم (14 ديسمبر) وتحديث معلوم الطريق V1 (14 ديسمبر)، مع تحديث 15 ديسمبر لمرحلة **Container V1** (تقرير `HTRI_ERP_Rapport_Phase_Container_V1`). يُحدَّث بعد كل مرحلة منجزة، مع تسجيل migrations والاختبارات الفعلية ونتائجها.
+> هذا الملف يجمع المرجع الشامل (13 ديسمبر) وتقرير التقدّم (14 ديسمبر) وتحديث معلوم الطريق V1 (14 ديسمبر)، مع تحديث 15 ديسمبر لمرحلة **Container V1** (تقرير `HTRI_ERP_Rapport_Phase_Container_V1`)، وتحديث 22–23 ديسمبر لمديول **Operations** (سير العملية وربطها بحالة الحاوية، القسمان 5.1.1 و6.8). يُحدَّث بعد كل مرحلة منجزة، مع تسجيل migrations والاختبارات الفعلية ونتائجها.
  
 ---
  
@@ -107,6 +107,15 @@ S:\HTRI_ERP\
    - **12 اختباراً** في `logistics.tests`، ونتيجة التشغيل الكامل المبلّغ عنها: **78/78 ناجحة** (القسم 6.7).
    - قرار الإغلاق: تعليق تطويرات V1 الجديدة لهذه المرحلة، وحفظ التحسينات المتبقية في backlog V2 (القسم 8).
  
+7. **22–23 ديسمبر 2026 — Operations: التخطيط والتعيين والتنفيذ (V1)**
+   - بدأ العمل على `operations` بقرار صريح من صاحب المشروع، قبل استكمال Fuel (القسم 8).
+   - `TransportOperation`: حالات العملية، `flow` (Import/Export)، ربط `booking_container`، تواريخ مخططة وفعلية، وأصبح السائق والشاحنة اختياريين في مرحلة التخطيط. migration `operations.0005` (مطبّقة على `htri_erp` بعد نسخة احتياطية).
+   - تحويل العمليات القديمة (30 عملية `DEMO-AZIZ-`) إلى `ASSIGNED`: migration `operations.0006` (مطبّقة؛ التحقق: 30 عملية `ASSIGNED` و0 تاريخ بداية فارغ).
+   - موديل `OperationHistory` لتسجيل كل تغيير حالة، مع حقلي حالة الحاوية قبل/بعد (migration `operations.0007`، **لم تُطبَّق بعد على `htri_erp`**).
+   - `operations/services.py`: `assign_resources` و`find_resource_conflicts` و`start_operation` و`complete_operation` و`cancel_operation`.
+   - ربط حالة الحاوية بعمليات **التصدير** (القسم 5.1.1). **التوريد غير منجز بعد.**
+   - **54 اختباراً ناجحاً** في `operations` (القسم 6.7).
+ 
 ---
  
 ## 5. قواعد العمل الوظيفية
@@ -117,8 +126,9 @@ S:\HTRI_ERP\
 - كل `Dossier` مرتبط بحريف واحد وله `Booking` واحد بالضبط (One-to-One).
 - الـ `Booking` يضم حاوية أو عدة حاويات عبر `BookingContainer` (جدول ربط تاريخي يسمح بإعادة استعمال الحاوية).
 - `Container` = وحدة مخزنية، وليس كرتونة أو قطعة.
-- كل `TransportOperation` لها **رقم BT فريد وإلزامي**، وتخص حاوية وشاحنة وسائقاً وتاريخاً، ومقطورة اختيارية.
+- كل `TransportOperation` لها **رقم BT فريد وإلزامي** (يُدخَل يدوياً من المجموعة 1)، وتخص **حاوية واحدة** (القاعدة A، القسم 5.1.1).
 - أنواع العملية: `PICKUP`, `DELIVERY`, `TRANSFER`, `RETURN`, `OTHER`.
+- اتجاه العملية: `flow` = `IMPORT` أو `EXPORT`، وهو محور مستقل عن نوع العملية.
  
 **حالة الحاوية (Container V1، 15 ديسمبر):**
  
@@ -142,6 +152,68 @@ EMPTY_IN_STORAGE → OUT_FOR_LOADING → LOADED → SHIPPED
 - الانتقال الفاشل لا يغيّر حالة الحاوية.
 - الحقل `Container.status` هو المرجع للحالة الحالية؛ التاريخ للاطلاع فقط ولا يعوّضه.
 - تغيير الحالة يتم **حصراً** عبر `change_container_status()`، لا بتعديل الحقل مباشرة.
+ 
+### 5.1.1 عمليات النقل وسير العملية (22–23 ديسمبر 2026)
+ 
+**القرارات المعتمدة (من صاحب المشروع):**
+ 
+1. **القاعدة A:** كل عملية نقل تخص حاوية واحدة، برقم BT خاص بها. (B: عملية لعدة حاويات، **غير معتمدة**.)
+2. **المجموعة 1 (التخطيط):** تنشئ العملية: الحريف/الملف/`Booking`/الحاوية (عبر `BookingContainer`)، `flow`، النوع، **رقم BT**، `planned_start_at`، الانطلاق والوصول. العملية تُنشأ بحالة `PLANNED` ولا تحجز أي مورد.
+3. **المجموعة 2 (التعيين):** تحدّد السائق والشاحنة والمقطورة (اختيارية) و`planned_end_at` (بعد `planned_start_at`)، فتصير العملية `ASSIGNED`.
+4. **منع التعارض** يتم على الفترة `[planned_start_at, planned_end_at)` وليس على تاريخ العملية وحده.
+5. **المورد "مشغول"** (سائق، شاحنة، مقطورة) إذا كانت له عملية `ASSIGNED` أو `IN_PROGRESS`. لا حالة `PAUSED`.
+6. **دورة التوريد:** تصل الحاوية ممتلئة من الميناء إلى مكان التخزين، ثم إلى الحريف، ثم تُرجَع فارغة إلى شركة الحاويات.
+7. **ربط الحاوية بالرحلات:** في كل عملية نقل تُسجَّل حالة الحاوية قبلها وبعدها، وتتغيّر أوتوماتيكياً حسب الجدول أدناه.
+ 
+**حالات العملية** (`TransportOperation.Status`):
+ 
+| الرمز | المعنى | يحجز الموارد |
+|---|---|---|
+| `PLANNED` | مخططة، بلا موارد | لا |
+| `ASSIGNED` | معيّنة (سائق + شاحنة + نهاية مخططة) | **نعم** |
+| `IN_PROGRESS` | قيد التنفيذ (`actual_started_at` إلزامي) | **نعم** |
+| `COMPLETED` | منتهية (`actual_ended_at` إلزامي) | لا |
+| `CANCELLED` | ملغاة | لا |
+ 
+```text
+PLANNED → ASSIGNED → IN_PROGRESS → COMPLETED
+   └────────┴──→ CANCELLED   (الإلغاء من PLANNED أو ASSIGNED فقط)
+```
+ 
+**قواعد التحقق (`clean()` وقيود قاعدة البيانات):**
+ 
+- `PLANNED` لا يقبل سائقاً ولا شاحنة ولا مقطورة.
+- `ASSIGNED` وما بعدها تتطلب الشاحنة والسائق و`planned_end_at`؛ المقطورة اختيارية.
+- `IN_PROGRESS` و`COMPLETED` تتطلب `actual_started_at`، و`COMPLETED` تتطلب `actual_ended_at`.
+- `booking_container` يجب أن يطابق `container`. `flow` و`booking_container` إلزاميان في العمليات الجديدة (يقبلان `NULL` في القاعدة لأجل العمليات القديمة فقط).
+- قيود DB: `operation_end_after_start` و`operation_actual_end_requires_start` و`operation_actual_end_after_start`.
+ 
+**تغيير الحالة يتم حصراً عبر الخدمات** في `operations/services.py` (transaction + قفل `select_for_update`)، وكل تغيير ناجح يكتب سطراً في `OperationHistory`. الفاشل لا يغيّر شيئاً.
+ 
+**حالة الحاوية حسب الرحلة** (`CONTAINER_STATUS_RULES`، المفتاح هو `flow` + `operation_type`):
+ 
+| الرحلة | الشرط على الحاوية قبل الحدث | عند `start` | عند `complete` | الوضع |
+|---|---|---|---|---|
+| `EXPORT` + `DELIVERY`: حاوية فارغة من المخزن إلى الحريف للتحميل | `EMPTY_IN_STORAGE` | ← `OUT_FOR_LOADING` | بلا تغيير | **منجز** |
+| `EXPORT` + `PICKUP`: حاوية معبّأة من الحريف إلى الميناء | `OUT_FOR_LOADING` ثم `LOADED` | ← `LOADED` | ← `SHIPPED` | **منجز** |
+| `IMPORT` + `PICKUP`: من الميناء إلى المخزن (ممتلئة) | `FULL_AT_PORT` | — | ← `FULL_IN_STORAGE` | مقترح، غير منجز |
+| `IMPORT` + `DELIVERY`: من المخزن إلى الحريف | `FULL_IN_STORAGE` | — | ← `AT_CUSTOMER` | مقترح، غير منجز |
+| `IMPORT` + `RETURN`: ترجع فارغة لشركة الحاويات | `AT_CUSTOMER` | — | ← `RETURNED_TO_LINE` | مقترح، غير منجز |
+ 
+- شرط الحالة السابقة يمنع تسلسلاً خاطئاً (مثلاً تسليم قبل الاستلام): إن لم تطابق الحاوية الشرط تُرفض العملية كلها.
+- أسماء حالات التوريد الأربع (`FULL_AT_PORT`, `FULL_IN_STORAGE`, `AT_CUSTOMER`, `RETURNED_TO_LINE`) **مقترحة** ولم تُضَف إلى `Container.Status`.
+- التركيبات غير المدرجة في الجدول لا تلمس الحاوية، وهذا يشمل **كل عمليات التوريد حالياً** وعمليات التصدير من نوع `TRANSFER` أو `OTHER`.
+- الإلغاء لا يغيّر الحاوية. إلغاء عملية `IN_PROGRESS` غير مسموح في V1.
+ 
+**افتراضات اعتُمدت أثناء التنفيذ (تحتاج تأكيداً من الشركة):**
+ 
+| القاعدة | المطبّق حالياً |
+|---|---|
+| عملية تنتهي لحظة بداية أخرى | مسموحة (الفترة نصف مفتوحة `[start, end)`) |
+| العمليات القديمة بلا `planned_end_at` | تُتجاهل في فحص التعارض |
+| تعديل عملية قديمة أو بدؤها | يتطلب أولاً `flow` و`booking_container` و`planned_end_at` (`full_clean`) |
+| `LOADED` في التصدير | تُسجَّل عند بدء رحلة نقل الحاوية المعبّأة، لا عند انتهاء التحميل |
+| BT | إدخال يدوي، بلا ترقيم أوتوماتيكي |
  
 ### 5.2 الأسطول
  
@@ -174,7 +246,7 @@ EMPTY_IN_STORAGE → OUT_FOR_LOADING → LOADED → SHIPPED
  
 ### 6.2 `logistics` و`operations`
  
-- **موجود:** `Dossier`, `Booking`, `Container`, `BookingContainer`, `TransportOperation` بالقواعد أعلاه.
+- **موجود:** `Dossier`, `Booking`, `Container`, `BookingContainer`, `TransportOperation` بالقواعد أعلاه. تفاصيل `operations` في القسم 6.8.
 - **Container V1 (15 ديسمبر):**
   - حقول `Container.status` و`Container.status_updated_at`.
   - موديل `ContainerMovement` (الحاوية، الحالة السابقة، الحالة الجديدة، التاريخ والوقت، المستخدم إن وُجد، ملاحظات).
@@ -265,7 +337,7 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
 - يوجد توجّه لفاتورة موحّدة تجمع الخدمات والمصاريف، لكنه **غير معتمد كتصميم**.
 - يجب تحديد قواعد الفوترة والمحاسبة قبل بناء الموديلات، **وعدم افتراض VAT أو ضرائب دون قرار صريح من المستخدم**.
  
-### 6.7 ملخص الاختبارات (15 ديسمبر 2026)
+### 6.7 ملخص الاختبارات (15 ديسمبر 2026، مع تحديث 23 ديسمبر)
  
 آخر مخرجات مبلّغ عنها للتشغيل الكامل على النسخة **المحلية**:
  
@@ -289,6 +361,64 @@ OK
  
 - 78/78 تخص النسخة المحلية التي شُغّل عليها الأمر، وليس ما هو موجود في GitHub.
 - المجموع 78 يتطابق مع العدّ من الملفات، لكن تفصيل الأعداد لكل تطبيق مستنتج من العدّ وليس من مخرجات منفصلة.
+ 
+**تحديث 22–23 ديسمبر (من مخرجات مبلّغ عنها):**
+ 
+- `python manage.py test` على النسخة المحلية (بعد migration `operations.0005`/`0006`، وقبل كتابة اختبارات `operations`): **78/78 ناجحة**.
+- `python manage.py test operations`: **54/54 ناجحة** (آخر تشغيل، قبل commit ربط التصدير بالحاوية مباشرة):
+ 
+| الملف | عدد الاختبارات | يغطي |
+|---|---|---|
+| `operations/tests.py` | 20 | قواعد التخطيط والتعيين، وقيود DB، والتاريخ |
+| `operations/test_services.py` | 15 | `assign_resources` ومنع التعارض |
+| `operations/test_lifecycle.py` | 11 | `start`/`complete`/`cancel` والعمليات القديمة |
+| `operations/test_container_flow.py` | 8 | ربط حالة الحاوية بعمليات التصدير |
+ 
+- المجموع المتوقع للمشروع كله: 78 + 54 = **132**، لكن **التشغيل الكامل لم يُنفَّذ بعد الإضافات**؛ يلزم تشغيله وتسجيله.
+- اختبارات `operations` شُغّلت على PostgreSQL؛ اختبار التزامن الفعلي (مستخدمان يعيّنان نفس الشاحنة معاً) **غير مغطّى**.
+ 
+### 6.8 `operations` — سير العملية (22–23 ديسمبر 2026)
+ 
+**الموديلات** (`operations/models.py`):
+ 
+- `TransportOperation`: `bt_number` (فريد وإلزامي)، `booking_container` و`flow` (يقبلان `NULL` للعمليات القديمة فقط)، `container`، `vehicle`/`driver`/`trailer` (اختيارية)، `planned_start_at`، `planned_end_at`، `actual_started_at`، `actual_ended_at`، `operation_type`، `status`، `departure`، `destination`، `rotations`، `created_at`، `updated_at`. أُعيدت تسمية `operation_date` إلى `planned_start_at` بـ `RenameField` يدوي (حفظاً للتواريخ).
+- `OperationHistory`: `operation` (PROTECT)، `previous_status`، `new_status`، `container_status_before`، `container_status_after`، `changed_at`، `changed_by`، `notes`.
+ 
+**الخدمات** (`operations/services.py`):
+ 
+| الدالة | الانتقال | ملاحظات |
+|---|---|---|
+| `assign_resources` | `PLANNED` → `ASSIGNED` | تقفل الموارد بـ `select_for_update`، تفحص التعارض، ترفض النهاية قبل البداية |
+| `start_operation` | `ASSIGNED` → `IN_PROGRESS` | `actual_started_at` الافتراضي الآن؛ تطبّق قاعدة الحاوية عند `start` |
+| `complete_operation` | `IN_PROGRESS` → `COMPLETED` | `actual_ended_at` الافتراضي الآن؛ تطبّق قاعدة الحاوية عند `complete` |
+| `cancel_operation` | `PLANNED`/`ASSIGNED` → `CANCELLED` | لا تلمس الحاوية |
+| `find_resource_conflicts` | — | استعلام فقط، يتجاهل العمليات بلا `planned_end_at` |
+ 
+**Migrations:**
+ 
+| Migration | المحتوى | الوضع على `htri_erp` |
+|---|---|---|
+| `operations.0005_operation_planning_workflow` | إعادة تسمية الحقل، حقول جديدة، `OperationHistory`، 3 قيود | مطبّقة (22 ديسمبر، بعد نسخة احتياطية) |
+| `operations.0006_legacy_operations_assigned` | العمليات القديمة ← `ASSIGNED` | مطبّقة |
+| `operations.0007_operationhistory_container_status` | حقلا حالة الحاوية قبل/بعد | **غير مطبّقة** (committed فقط) |
+ 
+- نسخة احتياطية قبل `0005`: `S:\htri_erp_before_operations_0005.dump` (156,810 بايت).
+- لا شيء يستدعي الخدمات حالياً من الواجهة، لذلك عدم تطبيق `0007` لا يكسر الاستعمال الحالي، لكنه شرط قبل أي استعمال فعلي للخدمات.
+ 
+**البيانات:** العمليات الـ 30 القديمة كلها `DEMO-AZIZ-`، حالتها `ASSIGNED`، وبلا `flow` و`booking_container` و`planned_end_at`. لا تُحذف.
+ 
+**الباقي والأسئلة المفتوحة:**
+ 
+1. **حالات التوريد** في `logistics`، وتحويل `STATUS_ORDER` (قائمة خطية، انتقال لحالة مجاورة فقط) إلى جدول انتقالات لكل مسار، مع migration على `Container.status`. الحالة الافتراضية للحاوية `EMPTY_IN_STORAGE` لا تناسب حاوية توريد؛ يلزم تحديد حالتها الأولية (`FULL_AT_PORT`) عند التخطيط.
+2. **التحقق من تركيبات `flow` + `operation_type`** في `clean()`: عملية تصدير بنوع `OTHER` لا تغيّر الحاوية بصمت. يتطلب تحديث `OperationTestBase` (نوعه الافتراضي `OTHER`).
+3. **تعارض الحاوية:** منع عمليتين متداخلتين (`ASSIGNED`/`IN_PROGRESS`) على نفس الحاوية. الفحص الحالي يغطي الشاحنة والسائق والمقطورة فقط.
+4. **Admin (`operations/admin.py`) لم يتغيّر إلا باسم الحقل:** `status` قابل للتعديل مباشرة (يتجاوز الخدمات)، و`OperationHistory` غير مسجّل، ولا توجد actions تستدعي الخدمات، ولا عمود لحالة الحاوية. **خطر حالي** إن استُعمل Admin لتغيير الحالة.
+5. **الصلاحيات:** مجموعتان (التخطيط، التعيين) كل واحدة تعدّل حقولها فقط. غير منجز، ومرتبط بتصميم الأدوار في `accounts`.
+6. **مؤشرات اللوحة:** عدد الشاحنات الخدّامة والواقفة والسائقين المتوفرين. القاعدة المعتمدة: متوفر = بلا عملية `ASSIGNED` أو `IN_PROGRESS`. أسئلة مفتوحة: هل الشاحنة في الصيانة (`MaintenanceIntervention` مفتوح) تُحسب "واقفة"؟ وهل نميّز "متوفر الآن" عن "متوفر في فترة"؟ (سائق عنده عملية غداً يُحسب غير متوفر اليوم بالقاعدة الحالية). لا يوجد `is_active` أو إجازة في `Driver`.
+7. **عملية بدأت ثم تعطّلت الشاحنة:** لا إلغاء ولا إعادة تعيين لعملية `IN_PROGRESS` في V1، والحاوية تكون قد غيّرت حالتها.
+8. **تعارض على مستوى DB:** `ExclusionConstraint` في PostgreSQL (يتطلب extension `btree_gist`) كبديل أقوى من قفل التطبيق. غير مقرّر.
+9. **ترقيم BT أوتوماتيكي:** غير مقرّر.
+10. **بعد `RETURNED_TO_LINE`:** كيف تُعاد حاوية خرجت من الشركة إلى دورة جديدة (إعادة تعيين الحالة)؟ غير محسوم.
  
 ---
  
@@ -368,7 +498,22 @@ OK
  
 > **قرار 15 ديسمبر (تقرير Container V1):** تعليق التطويرات V1 الجديدة عند هذه المرحلة، وحفظ التحسينات المتبقية في backlog V2. قبل استئناف التطوير يجب التأكد أن الملفات المحلية المعتمدة وmigrations مرفوعة ومتزامنة مع GitHub.
  
-### المرحلة الحالية — استكمال Fuel وFleet
+### المرحلة الحالية — Operations (V1)
+ 
+> بدأت بقرار صريح من صاحب المشروع (22 ديسمبر)، قبل استكمال Fuel. تفاصيل الحالة في القسم 6.8.
+ 
+**منجز:** الموديلات، migrations `0005` و`0006` (مطبّقتان)، الخدمات الخمس، ربط التصدير بحالة الحاوية، 54 اختباراً.
+ 
+**الخطوات التالية بالترتيب:**
+ 
+1. أخذ نسخة احتياطية ثم تطبيق `operations.0007` على `htri_erp`.
+2. حالات التوريد في `logistics` وجدول الانتقالات الجديد، وقواعد التوريد في `CONTAINER_STATUS_RULES`، والحالة الأولية للحاوية، والتحقق من تركيبات `flow` + `operation_type`.
+3. منع تعارض الحاوية نفسها.
+4. Admin: `status` للقراءة فقط، actions تستدعي الخدمات، `OperationHistory` ظاهر، عمود حالة الحاوية، وصلاحيات مجموعتي التخطيط والتعيين.
+5. مؤشرات الشاحنات الخدّامة والواقفة والسائقين المتوفرين (خدمات قراءة فقط).
+6. اختبار تشغيل كامل للمشروع وتسجيل العدد الفعلي.
+ 
+### المرحلة التالية — استكمال Fuel وFleet (مؤجلة بسبب Operations)
  
 > بُدئ معلوم الطريق V1 قبل استكمال Fuel بقرار صريح من صاحب المشروع (14 ديسمبر). يبقى Fuel الأولوية التالية عند استئناف التطوير.
  
@@ -424,18 +569,26 @@ OK
 **قاعدة البيانات**
  
 - لا `makemigrations` ولا `migrate` ولا حذف بيانات دون مراجعة دقيقة. تُراجَع migrations قبل تطبيقها.
+- migration يعيد تسمية حقل يُكتب **يدوياً** بـ `RenameField`؛ `makemigrations` لا يتعرّف على إعادة التسمية إن تغيّر `verbose_name`، ويقترح حذف العمود وإضافة غيره (ضياع بيانات).
+- قبل أي migration مهم: `sqlmigrate` للمراجعة ثم نسخة احتياطية. `pg_dump` في `PATH` هو الإصدار 13 بينما السيرفر 18، فيُستعمل المسار الكامل:
+ 
+```cmd
+"C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -h localhost -p 5433 -U postgres -F c -f S:\htri_erp_before_<name>.dump htri_erp
+```
  
 **النطاق**
  
 - عجلات المقطورات والآلات الـ 7 والسيارات خارج V1.
 - معلوم الطريق V1 بدأ بقرار صريح من صاحب المشروع (14 ديسمبر)؛ يبقى Fuel/Fleet الأولوية التالية.
 - Container V1 أُغلق في 15 ديسمبر؛ الباقي في backlog V2.
+- Operations V1 بدأ بقرار صريح من صاحب المشروع (22 ديسمبر)، ويسبق Fuel.
  
 **منهجية التطوير**
  
 - تعديل صغير ← `python manage.py check` ← تشغيل الاختبارات المتعلقة ← اعتماد التغيير عبر Git.
 - قبل أي تغيير: قراءة الملف الحالي وفهم العلاقات.
 - أمر واحد في كل مرة ثم إرسال النتيجة قبل الانتقال، وعدم تعديل ملفات متعددة دفعة واحدة دون حاجة.
+- حالة العملية وحالة الحاوية تتغيّر **حصراً** عبر خدمات `operations/services.py` و`logistics/services.py`، لا بتعديل الحقول مباشرة (ولا من Admin قبل ربطه بالخدمات).
 - `py_compile` عند الحاجة بعد التعديل.
 - **لا يُدّعى أن اختباراً نجح دون رؤية مخرجاته.**
 - عند طلب ملف كامل يُعطى كاملاً، وإلا تكون التعديلات محددة وواضحة.
@@ -455,6 +608,7 @@ python manage.py test maintenance.tests.OilChangeTests --verbosity 2
 python manage.py test inventory --verbosity 2
 python manage.py test fleet
 python manage.py test fleet.test_road_toll --verbosity 2
+python manage.py test operations
 python -m py_compile maintenance\models.py
 ```
  
@@ -462,10 +616,12 @@ python -m py_compile maintenance\models.py
  
 ## 10. حالة المستودع وملاحظات
  
-- المستودع على GitHub عام، ومحتواه **أقدم من الشغل المحلي**. عند آخر مقارنة (15 ديسمبر) لا يتضمّن نسخة الريبو: `status` في `logistics/models.py`، ولا `ContainerMovement`، ولا `logistics/services.py`، ولا migration `logistics.0003`؛ ولا ما سبقه من شغل 14 ديسمبر (`OilChange` و`MaintenanceSetting` و`fleet/services.py` و`RoadTollPayment`). يلزم commit وpush (تأكيد الرفع بعد التنفيذ).
-- نتيجة 78/78 تخص النسخة المحلية فقط.
+- **على GitHub (حسب مراجعة 22 ديسمبر):** آخر commit هو `ff21bb6` (Container V1). يتضمّن `logistics` بحالة الحاوية و`ContainerMovement` و`logistics/services.py`، وما سبقه من شغل 14 ديسمبر. هذا يلغي ما كان مكتوباً سابقاً في هذا القسم (أن المستودع أقدم من Container V1).
+- **على الجهاز المحلي (`S:\HTRI_ERP`)، بعد `ff21bb6`:** `248ab88` (نموذج Operations و`0005` و`0006`)، `066dbe0` (خدمات دورة التنفيذ)، `77b536f` (`0007`)، `1067999` (ربط التصدير بالحاوية). توجد كذلك commits لـ `operations/tests.py` و`assign_resources` لم يُسجَّل رمزها هنا؛ يُتحقَّق منها بـ `git log --oneline`.
+- **الرفع (`push`) غير مؤكَّد.** يلزم `git push` ثم التحقق على GitHub.
+- ملف `docs/PROJECT_REFERENCE.md` على GitHub كان نسخة 15 ديسمبر قبل هذا التحديث.
 - `.env.example` و`CLAUDE.md` وCI (`check` + `test`) غير موجودة بعد.
-- الاختبارات حالياً في `logistics` (12) و`fleet` (37) و`maintenance` (23) و`inventory` (6). `operations` و`customers` و`accounts` و`core` و`finance` بلا اختبارات.
+- الاختبارات: `logistics` (12) و`fleet` (37) و`maintenance` (23) و`inventory` (6) و`operations` (54). `customers` و`accounts` و`core` و`finance` بلا اختبارات.
 - لا يوجد `README`.
  
 ---
@@ -480,6 +636,12 @@ python -m py_compile maintenance\models.py
 - لا نحذف تاريخ العمليات القديمة.
 - حالة الحاوية تتغيّر فقط عبر `change_container_status()`؛ لا نعدّل `Container.status` مباشرة، ولا نحذف أو نعدّل `ContainerMovement`.
 - الاختبارات المؤجلة لـ Admin (`SHIPPED` و`EMPTY_IN_STORAGE`) والتقارير والتنبيهات للحاويات **غير منجزة**.
+- حالة العملية لا تُعدَّل من Admin حالياً (الحقل قابل للتعديل لكنه يتجاوز الخدمات): نستعمل الخدمات فقط حتى يُربط Admin بها.
+- العمليات الـ 30 القديمة (`DEMO-AZIZ-`، `ASSIGNED`) بلا `planned_end_at` و`flow` و`booking_container`، ولا تُحذف.
+- migration `operations.0007` غير مطبّقة على `htri_erp`.
+- لا ندّعي دعم التوريد في ربط الحاوية: **التوريد غير منجز** (القسم 5.1.1).
+- لا نضيف حالة `PAUSED`، ولا نعتبر عملية `PLANNED` حاجزة لأي مورد.
+- قبل تغيير `Container.Status` أو `STATUS_ORDER` يجب أن تبقى اختبارات `logistics` (12) ناجحة.
  
 ---
  
@@ -490,7 +652,7 @@ python -m py_compile maintenance\models.py
 - **المخزون:** قرار FIFO أو المتوسط المرجّح، منع الرصيد السالب وحماية التزامن (`select_for_update` داخل `transaction.atomic`)، جرد وتسوية، حد أدنى للمخزون، حالات الفاتورة (مسودة/معتمدة/ملغاة)، ودفعات المزودين.
 - **الأسطول:** وثائق الشاحنة والسائق وتواريخ انتهائها (تأمين، زيارة فنية، رخصة…)، وتعميم الصيانة الوقائية على أنواع أخرى غير الزيت.
 - **الوقود:** منهجية "full-to-full" (حقل `is_full_tank` في `FuelRefill`) لحساب L/100km.
-- **العمليات:** حالات الـ BT، نقاط الانطلاق والوصول، مصاريف الرحلة، وسعر العملية للحريف، وربط حالة الحاوية بعمليات النقل (غير مقرّر).
+- **العمليات:** حالات الـ BT، نقاط الانطلاق والوصول، مصاريف الرحلة، وسعر العملية للحريف. (ربط حالة الحاوية بعمليات النقل أصبح معتمداً: القسم 5.1.1.)
 - **المالية:** ترقيم الفواتير دون فجوات، الإشعار الدائن، التحصيلات، كشف حساب الحريف، العملات المتعددة (بعد القرار المحاسبي).
 - **تقني:** audit trail (`created_by`, `updated_at`, `django-simple-history`)، soft delete، fixtures للبيانات التجريبية، ونسخ احتياطي قبل أي migration مهم.
  
