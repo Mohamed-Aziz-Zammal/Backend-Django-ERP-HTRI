@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
+from logistics.models import Container
 
 
 class TransportOperation(models.Model):
@@ -281,6 +282,23 @@ class OperationHistory(models.Model):
         max_length=20,
         choices=TransportOperation.Status.choices,
         verbose_name="Nouveau statut"
+    )
+
+        # Filled only when this change also moved the container to a new status.
+    container_status_before = models.CharField(
+        max_length=30,
+        choices=Container.Status.choices,
+        null=True,
+        blank=True,
+        verbose_name="Statut du conteneur avant"
+    )
+
+    container_status_after = models.CharField(
+        max_length=30,
+        choices=Container.Status.choices,
+        null=True,
+        blank=True,
+        verbose_name="Statut du conteneur après"
     )
 
     changed_at = models.DateTimeField(
