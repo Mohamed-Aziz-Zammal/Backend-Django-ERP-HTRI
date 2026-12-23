@@ -22,4 +22,6 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     # Login/logout for the DRF browsable API
     path('api-auth/', include('rest_framework.urls')),
+    
+    path('api/v1/', include('operations.urls')),
 ]
