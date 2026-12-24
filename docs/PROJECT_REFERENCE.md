@@ -1,7 +1,7 @@
 # HTRI ERP — المرجع الشامل الموحّد
  
 **آخر تحديث:** 24 ديسمبر 2026<br>
-**المسار المحلي:** `S:\HTRI_ERP`  
+**المسار المحلي:** `S:\ERP\HTRI_ERP`  
 **المستودع:** https://github.com/Mohamed-Aziz-Zammal/Backend-Django-ERP-HTRI  
 **الوضع:** MVP — Django + PostgreSQL. بدأ بناء REST API (DRF) بشكل تدريجي، وReact لاحقاً.
  
@@ -26,7 +26,7 @@
 | العنصر | القيمة |
 |---|---|
 | نظام التشغيل / طريقة العمل | Windows CMD |
-| مجلد المشروع | `S:\HTRI_ERP` |
+| مجلد المشروع | `S:\ERP\HTRI_ERP` |
 | Python | 3.12.2 |
 | Django | 5.2.20 |
 | قاعدة البيانات | PostgreSQL 18 |
@@ -52,7 +52,7 @@
 ## 3. هيكلة المشروع
  
 ```text
-S:\HTRI_ERP\
+S:\ERP\HTRI_ERP\
 ├── config/          # settings.py, urls.py, wsgi/asgi
 ├── core/            # وظائف مشتركة
 ├── accounts/        # accounts.User (Custom User)
