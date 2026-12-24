@@ -70,7 +70,8 @@ architectural decisions.
 - Do not expose status as a writable field.
 - Permissions use HasAnyRole (core/permissions.py).
 - Role names live in core/roles.py:
-  data_entry, planner, dispatcher.
+  data_entry, planner, dispatcher, fleet_manager.
+- fleet_manager API access is planned.
 - Every new endpoint needs tests: anonymous, wrong role, allowed role.
  
 ## 7. Testing Requirements

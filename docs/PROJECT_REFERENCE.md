@@ -260,7 +260,7 @@ PLANNED → ASSIGNED → IN_PROGRESS → COMPLETED
 ### 6.1 `accounts` و`customers`
  
 - **موجود:** `accounts.User` المخصّص و`Customer`.
-- **منجز:** أدوار `data_entry`, `planner`, `dispatcher` (القسم 6.9).
+- **منجز:** تعريف الأدوار `data_entry`، `planner`، `dispatcher`، `fleet_manager` في `core/roles.py` (القسم 6.9). صلاحيات `fleet_manager` في الـ API مخطّطة.
 - **ناقص:** تطبيق صلاحيات الكتابة لكل دور، وأي أدوار أخرى لاحقاً (محاسب، مسؤول صيانة، أمين مخزن، سائق).
  
 ### 6.2 `logistics`
@@ -612,6 +612,7 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
 | `data_entry` | الحرفاء، `Dossier`، `Booking`، `Container`، `BookingContainer` |
 | `planner` | إنشاء برنامج الرحلات |
 | `dispatcher` | تعيين السائق والشاحنة، start/complete/cancel، متابعة الحاويات وحالتها |
+| `fleet_manager` | متابعة الأسطول، الوقود، معلوم استعمال الطريق، قراءات العدادات، الصيانة والمخزون. صلاحيات الـ API مخطّطة ولم تُنفّذ بعد. |
  
 الجدول يمثل الأدوار المعتمدة. المنجز منها في API حالياً القراءة أدناه فقط.
  

@@ -14,6 +14,7 @@ class SetupRolesCommandTests(TestCase):
 
     def test_creates_all_roles(self):
         self.run_command()
+        self.assertTrue(Group.objects.filter(name="fleet_manager").exists())
 
         self.assertEqual(
             Group.objects.filter(name__in=ALL_ROLES).count(),
