@@ -23,5 +23,6 @@ urlpatterns = [
     # Login/logout for the DRF browsable API
     path('api-auth/', include('rest_framework.urls')),
     
+    path('api/v1/', include('accounts.urls')),
     path('api/v1/', include('operations.urls')),
 ]
