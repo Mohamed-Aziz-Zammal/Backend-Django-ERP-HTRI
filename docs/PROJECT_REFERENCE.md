@@ -1,6 +1,6 @@
 # HTRI ERP — المرجع الشامل الموحّد
  
-**آخر تحديث:** 23 ديسمبر 2026  
+**آخر تحديث:** 24 ديسمبر 2026<br>
 **المسار المحلي:** `S:\HTRI_ERP`  
 **المستودع:** https://github.com/Mohamed-Aziz-Zammal/Backend-Django-ERP-HTRI  
 **الوضع:** MVP — Django + PostgreSQL. بدأ بناء REST API (DRF) بشكل تدريجي، وReact لاحقاً.
@@ -207,7 +207,7 @@ PLANNED → ASSIGNED → IN_PROGRESS → COMPLETED
  
 **الخدمات:**
  
-تغيير حالة العملية يتم حصراً عبر الخدمات في `operations/services.py`، وكل تغيير ناجح يسجّل في `OperationHistory`.
+تسجّل خدمات الانتقال في `operations/services.py` كل تغيير ناجح في `OperationHistory`. لا تفرض لوحة الإدارة المرور بهذه الخدمات بعد (القسم 6.9).
  
 | الدالة | الانتقال | الوظيفة |
 |---|---|---|
@@ -260,7 +260,7 @@ PLANNED → ASSIGNED → IN_PROGRESS → COMPLETED
 ### 6.1 `accounts` و`customers`
  
 - **موجود:** `accounts.User` المخصّص و`Customer`.
-- **منجز:** تعريف الأدوار `data_entry`، `planner`، `dispatcher`، `fleet_manager` في `core/roles.py` (القسم 6.9). صلاحيات `fleet_manager` في الـ API مخطّطة.
+- **منجز:** الأدوار الأربعة في `core/roles.py` وصلاحيات القراءة، بما فيها صلاحيات `fleet_manager` (القسم 6.9).
 - **ناقص:** تطبيق صلاحيات الكتابة لكل دور، وأي أدوار أخرى لاحقاً (محاسب، مسؤول صيانة، أمين مخزن، سائق).
  
 ### 6.2 `logistics`
@@ -484,7 +484,7 @@ Found 44 test(s).
 OK
 ```
  
-**مهم:** اختبار `fleet` الكامل ناجح بعد إضافة اختبارات Full Tank. أما تشغيل جميع تطبيقات المشروع معاً بعد آخر تعديلات الوقود فلم يتم توثيقه بعد.
+نتائج 23 ديسمبر أعلاه تاريخية. يرد آخر تشغيل كامل للمشروع في القسم 6.7.
  
 ### 6.4 `maintenance` — الصيانة
  
@@ -536,7 +536,7 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
 - `PurchaseLine.save()` و`delete()` ترفضان التعديل والحذف إذا لم تكن الفاتورة `DRAFT`.
 - الـ Admin يجعل السطور وحقول الفاتورة للقراءة فقط ويمنع الحذف بعد الاعتماد.
  
-**الاختبارات:** 6 اختبارات موثّقة في `inventory/tests.py`.
+**الاختبارات:** 6 في `inventory/tests.py` و9 في `inventory/test_api.py`، منها التحقق من اقتصار طلبات GET على القراءة وثبات عدد الاستعلامات.
  
 **الناقص:**
  
@@ -557,17 +557,19 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
  
 ### 6.7 ملخص الاختبارات
  
-**آخر تشغيل كامل موثّق (23 ديسمبر 2026):** `python manage.py test` ← **150 اختباراً ناجحاً**.
- 
+**آخر تشغيل كامل موثّق بعد إضافة واجهة المخزون:** نجحت الاختبارات الـ218 في `python manage.py test`. الأعداد التالية من ملفات الاختبارات، ولم تُعَد الاختبارات عند تحديث التوثيق.
+
 | التطبيق | عدد الاختبارات |
 |---|---:|
 | `operations` | 63 |
-| `fleet` | 44 |
-| `maintenance` | 23 |
-| `logistics` | 12 |
-| `inventory` | 6 |
-| `core` | 2 |
-| `accounts`, `customers`, `finance` | — |
+| `fleet` | 65 |
+| `maintenance` | 29 |
+| `logistics` | 21 |
+| `inventory` | 15 |
+| `core` | 10 |
+| `accounts` | 6 |
+| `customers` | 9 |
+| `finance` | 0 |
  
 ### 6.8 `operations` — سير العملية
  
@@ -602,7 +604,7 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
  
 ### 6.9 REST API
  
-**الإعداد:** `SessionAuthentication`، الافتراضي `IsAuthenticated`، pagination بـ 25 عنصراً. الـ endpoints تحت `/api/v1/`.
+**الإعداد:** يربط `config/urls.py` التطبيقات تحت `/api/v1/`، ويوفّر `/api-auth/login/` و`/api-auth/logout/` للواجهة التفاعلية. يضبط `config/settings.py` المصادقة بـ`SessionAuthentication` والصلاحية الافتراضية `IsAuthenticated`.
  
 **الأدوار (Django Groups)** — تُنشأ بـ `python manage.py setup_roles`، وأسماؤها في `core/roles.py`:
  
@@ -612,34 +614,44 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
 | `data_entry` | الحرفاء، `Dossier`، `Booking`، `Container`، `BookingContainer` |
 | `planner` | إنشاء برنامج الرحلات |
 | `dispatcher` | تعيين السائق والشاحنة، start/complete/cancel، متابعة الحاويات وحالتها |
-| `fleet_manager` | متابعة الأسطول، الوقود، معلوم استعمال الطريق، قراءات العدادات، الصيانة والمخزون. صلاحيات الـ API مخطّطة ولم تُنفّذ بعد. |
- 
-الجدول يمثل الأدوار المعتمدة. المنجز منها في API حالياً القراءة أدناه فقط.
- 
-**المنجز:**
- 
-| Endpoint | الصلاحية |
+| `fleet_manager` | متابعة الأسطول والوقود ومعلوم الطريق والعدادات والصيانة والمخزون. صلاحيات القراءة مطبّقة. |
+
+**مسارات GET المنجزة** حسب ملفات `urls.py` و`views.py` و`permissions.py` في التطبيقات. يحقّ للمستخدم الفائق قراءة جميع المسارات. يكفي لغيره أحد الأدوار المذكورة حسب `HasAnyRole` في `core/permissions.py`.
+
+تبدأ المسارات التالية بـ`/api/v1/`. لكل مورد قائمة وصفحة تفاصيل بإضافة `{id}/`، مثل `/api/v1/operations/42/`. تُقسّم القوائم فقط إلى صفحات عبر `PageNumberPagination`، بحدّ 25 عنصراً للصفحة (`?page=2`). تتضمن الاستجابة `count` و`next` و`previous` و`results`.
+
+| الموارد (قائمة وتفاصيل) | الأدوار |
 |---|---|
-| `/api-auth/login/` و`/api-auth/logout/` | Browsable API |
-| `GET /api/v1/operations/` | superuser، `planner`، `dispatcher` |
-| `GET /api/v1/operations/{id}/` | superuser، `planner`، `dispatcher` |
- 
-- الصلاحيات مبنية على `HasAnyRole` في `core/permissions.py`.
-- اختبارات الـ API في `operations/test_api.py` (9 اختبارات).
-- برنامج الرحلات في MVP = عملية `PLANNED` واحدة. تجميع الرحلات في برنامج يومي أو أسبوعي مؤجل.
-- لكل module: `serializers.py`, `views.py`, `urls.py`, `permissions.py`.
- 
-**القادم:**
- 
-1. service `create_operation` (تستدعي `full_clean()` وتسجّل `OperationHistory`) ثم `POST` للعمليات.
-2. منع تعارض الحاوية قبل endpoint التعيين.
-3. endpoints التعيين وstart/complete/cancel.
-4. معالجة `ValidationError` القادمة من Django حتى ترجع 400.
- 
-**قرارات مفتوحة:**
- 
-- رقم BT: يدخله `planner` أم يولّده النظام؟
-- اشتقاق `container` تلقائياً من `booking_container` (مقترح).
+| `customers/` | `data_entry` |
+| `dossiers/`، `bookings/`، `booking-containers/`، `containers/`، `container-movements/` | `data_entry`، `planner`، `dispatcher` |
+| `operations/` | `planner`، `dispatcher` |
+| `vehicles/`، `trailers/`، `drivers/` | `dispatcher`، `fleet_manager` |
+| `odometer-readings/`، `fuel-refills/`، `road-toll-payments/` | `fleet_manager` |
+| `maintenance-interventions/`، `tires/`، `tire-installations/`، `tire-inspections/`، `oil-changes/` | `fleet_manager` |
+| `articles/`، `inventory-categories/`، `units/`، `suppliers/`، `purchases/`، `receipts/`، `stock-movements/` | `fleet_manager` |
+
+| مسار مستقل دون تفاصيل | الصلاحية | الصفحات |
+|---|---|---|
+| `me/` | أي مستخدم مسجّل الدخول ولو بلا دور | دون تقسيم |
+| `road-toll-attention/` | `fleet_manager` أو مستخدم فائق | 25 عنصراً للصفحة |
+| `full-tank-consumption/` | `fleet_manager` أو مستخدم فائق | تقرير دون تقسيم |
+
+- يقبل تقرير الاستهلاك `date_from` و`date_to` و`vehicle_id` اختيارياً. غيابها لا يقيّد النتائج. القيم غير الصالحة أو ترتيب التاريخين المعكوس يعيدان HTTP 400.
+- تتضمن التدخلات `cost_lines`، والمشتريات والاستلامات `lines` ضمن السجل الأب. اسم مسار التصنيفات الأساسي هو `inventory-category`.
+- تغطي ملفات `test_api.py` في التطبيقات واجهات القراءة، و`fleet/test_api_monitoring.py` متابعة الأسطول والتقرير.
+
+**أخطاء التحقّق:** يسجّل `config/settings.py` المعالج `core.exceptions.custom_exception_handler`. يحوّل `django.core.exceptions.ValidationError` إلى خطأ DRF برمز 400 باستخدام `message_dict` أو `messages` بعد تعويض المعاملات. يحتفظ بأسماء الحقول ويجمع الأخطاء العامة و`__all__` تحت `non_field_errors`. يمرّر بقية الاستثناءات إلى معالج DRF الافتراضي. الاختبارات في `core/test_exceptions.py`.
+
+**المؤجّل في API:** تقرير كلفة الوقود (`get_fuel_report`)، حالة تغيير الزيت (`get_oil_change_status`)، مؤشرات استعمال الإطارات المحسوبة، الفلترة العامة والبحث، وجميع مسارات الكتابة بما فيها التعيين والبدء والإنهاء والإلغاء.
+
+**المهمة التالية (قرار لم يُنفّذ بعد):** إضافة `create_operation` في `operations/services.py` ثم `POST /api/v1/operations/`. ينشئ النظام عملية `PLANNED`، ويشتقّ `container` من `booking_container` ويولّد `BT-<year>-<operation id, 6 digits>` مثل `BT-2026-000042`. الفجوات مقبولة. لا يُدخل المستخدم الرقم أو الحاوية مباشرة. تشمل الخدمة `full_clean()` وتسجيل `OperationHistory`. تجميع العمليات في برنامج يومي أو أسبوعي مؤجّل.
+
+**مخاطر مفتوحة:**
+
+- يسمح `TransportOperationAdmin` في `operations/admin.py` بالتعديل دون فرض خدمات الانتقال وتسجيل التاريخ.
+- لا تحدّد إجراءات اعتماد الفواتير وتأكيد الاستلام في `inventory/admin.py` وتقديم حالة الحاوية وإرجاعها في `logistics/admin.py` صلاحيات صريحة لكل إجراء عبر `@admin.action`.
+- يفحص `find_resource_conflicts` في `operations/services.py` الشاحنة والسائق والمقطورة دون الحاوية. يجب منع تداخل مواعيد الحاوية قبل إتاحة التعيين.
+- تستعمل اختبارات API خدمة `confirm_purchase_receipt` لإعداد البيانات. لا توجد اختبارات خدمة مخصّصة للاستلام الجزئي المتكرر ورفض تجاوز الكمية المطلوبة.
  
 ---
  
@@ -666,7 +678,7 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
 | التجديد المبكر | مسموح |
 | الخلاص المستقبلي | لا يُحتسب قبل `valid_from` |
 | رقم الوصل | اختياري |
-| مكان التنبيه | Admin فقط في V1 |
+| مكان التنبيه | Admin وقائمة `GET /api/v1/road-toll-attention/` |
 | الحذف | ممنوع من Admin |
 | شاحنة دون خلاص | `NO_PAYMENT` |
  
@@ -702,7 +714,9 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
  
 > **قرار معماري (محدّث 23 ديسمبر 2026):** يُبنى REST API تدريجياً للأجزاء التي استقرت قواعد عملها. React يأتي لاحقاً.
  
-### المرحلة الحالية — Operations V1 وواجهتها API (القسم 6.9)
+### الأولوية التالية — `create_operation` ثم `POST /api/v1/operations/` حسب القسم 6.9
+
+**بقية أعمال العمليات:**
  
 1. مراجعة حالة migration `operations.0007`.
 2. استكمال حالات التوريد.
@@ -884,7 +898,7 @@ python -m py_compile fleet\admin.py
 - بيانات `DEMO-AZIZ-` تجريبية ولا تدخل في التقارير الفعلية.
 - لا نحذف تاريخ العمليات القديمة.
 - حالة الحاوية تتغيّر فقط عبر `change_container_status()`.
-- حالة العملية تتغيّر فقط عبر خدمات `operations`.
+- يجب تغيير حالة العملية عبر خدمات `operations`، وما زالت حماية Admin مطلوبة.
 - لا ندّعي دعم التوريد في ربط الحاوية قبل تنفيذه واختباره.
 - لا نعتبر تشغيل اختبارات تطبيق واحد دليلاً على نجاح تشغيل المشروع كاملاً.
 - لا نعتبر بيانات Admin التجريبية بيانات تشغيل فعلية.
