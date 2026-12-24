@@ -1,0 +1,132 @@
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from core.roles import DATA_ENTRY, DISPATCHER, FLEET_MANAGER, PLANNER
+
+from .models import Driver, Trailer, Vehicle
+
+
+class FleetReadApiTests(TestCase):
+    @staticmethod
+    def create_resources(number):
+        prefix = f"DEMO-AZIZ-{number:02d}"
+        return {
+            "vehicle": Vehicle.objects.create(
+                registration_number=f"{prefix}-V", vehicle_type="Tracteur"
+            ),
+            "trailer": Trailer.objects.create(registration_number=f"{prefix}-T"),
+            "driver": Driver.objects.create(full_name=f"{prefix}-Chauffeur"),
+        }
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.resources = cls.create_resources(10)
+
+    def login(self, role=None, superuser=False):
+        user = get_user_model().objects.create_user(
+            username=f"DEMO-AZIZ-{role or 'user'}", is_superuser=superuser
+        )
+        if role:
+            user.groups.add(Group.objects.get_or_create(name=role)[0])
+        self.client.force_login(user)
+
+    def assert_access(self, status):
+        for name, obj in self.resources.items():
+            url = f"/api/v1/{name}s/"
+            with self.subTest(resource=name, action="list"):
+                self.assertEqual(reverse(f"{name}-list"), url)
+                self.assertEqual(self.client.get(url).status_code, status)
+            with self.subTest(resource=name, action="detail"):
+                detail = f"{url}{obj.pk}/"
+                self.assertEqual(reverse(f"{name}-detail", args=[obj.pk]), detail)
+                self.assertEqual(self.client.get(detail).status_code, status)
+
+    def test_anonymous_is_rejected(self):
+        self.assert_access(403)
+
+    def test_user_without_role_is_rejected(self):
+        self.login()
+        self.assert_access(403)
+
+    def test_other_roles_are_rejected(self):
+        for role in (DATA_ENTRY, PLANNER):
+            with self.subTest(role=role):
+                self.login(role)
+                self.assert_access(403)
+
+    def test_allowed_roles_can_read(self):
+        for role in (DISPATCHER, FLEET_MANAGER):
+            with self.subTest(role=role):
+                self.login(role)
+                self.assert_access(200)
+
+    def test_superuser_can_read(self):
+        self.login(superuser=True)
+        self.assert_access(200)
+
+    def test_detail_fields(self):
+        self.login(DISPATCHER)
+        vehicle = self.resources["vehicle"]
+        trailer = self.resources["trailer"]
+        driver = self.resources["driver"]
+        expected = {
+            "vehicle": {
+                "id": vehicle.pk,
+                "registration_number": vehicle.registration_number,
+                "vehicle_type": vehicle.vehicle_type,
+                "axle_count": None,
+            },
+            "trailer": {
+                "id": trailer.pk,
+                "registration_number": trailer.registration_number,
+                "trailer_type": trailer.trailer_type,
+                "axle_count_min": trailer.axle_count_min,
+                "axle_count_max": trailer.axle_count_max,
+                "planned_tires_min": trailer.planned_tires_min,
+                "planned_tires_max": trailer.planned_tires_max,
+                "created_at": timezone.localtime(trailer.created_at).isoformat(),
+            },
+            "driver": {"id": driver.pk, "full_name": driver.full_name, "phone": ""},
+        }
+        for name, body in expected.items():
+            with self.subTest(resource=name):
+                url = reverse(f"{name}-detail", args=[body["id"]])
+                self.assertEqual(self.client.get(url).json(), body)
+
+    def test_post_is_rejected(self):
+        self.login(FLEET_MANAGER)
+        for name, obj in self.resources.items():
+            with self.subTest(resource=name):
+                response = self.client.post(reverse(f"{name}-list"), {})
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(type(obj).objects.count(), 1)
+
+    def test_list_ordering(self):
+        self.login(DISPATCHER)
+        earlier = self.create_resources(1)
+        duplicate = Driver.objects.create(full_name=earlier["driver"].full_name)
+        for name, obj in self.resources.items():
+            with self.subTest(resource=name):
+                expected = [earlier[name].pk, obj.pk]
+                if name == "driver":
+                    expected.insert(1, duplicate.pk)
+                rows = self.client.get(reverse(f"{name}-list")).json()["results"]
+                self.assertEqual([row["id"] for row in rows], expected)
+
+    def test_list_query_counts_are_constant(self):
+        self.login(FLEET_MANAGER)
+        for size in (1, 10):
+            if size == 10:
+                for number in range(1, 10):
+                    self.create_resources(number)
+            for name in self.resources:
+                with self.subTest(resource=name, rows=size):
+                    url = reverse(f"{name}-list")
+                    # Session, user, role check, pagination count and page rows.
+                    with self.assertNumQueries(5):
+                        response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(len(response.json()["results"]), size)
