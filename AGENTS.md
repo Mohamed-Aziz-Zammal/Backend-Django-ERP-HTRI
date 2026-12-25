@@ -58,11 +58,11 @@ architectural decisions.
  
 - Change operation status only through operations/services.py.
 - Change container status only through change_container_status().
-- Next task (pending) is create_operation in operations/services.py,
-  then POST /api/v1/operations/. Create a PLANNED operation, derive
-  container from booking_container, call full_clean() and record OperationHistory.
-  Generate `BT-<year>-<operation id, 6 digits>` (e.g. BT-2026-000042).
-  Gaps are accepted. Do not accept a client-supplied BT or container.
+- Use `create_operation()` in `operations/services.py` for PLANNED operations.
+  Reload and lock the BookingContainer row inside the transaction, derive
+  its container, run `full_clean()` and record the initial OperationHistory.
+  Generate the BT from the Africa/Tunis creation year and the operation ID
+  padded to at least six digits (BT-2026-000042). Gaps are accepted.
 - Do not add VAT, tax or accounting rules without an explicit decision.
 - Demo and test data must start with DEMO-AZIZ-.
  
@@ -99,17 +99,27 @@ list and an unpaginated detail at `<resource>/{id}/`. One listed group suffices.
   to DRF HTTP 400, preserving field messages and mapping `__all__` and general
   errors to non_field_errors. Other exceptions follow DRF defaults.
 
+### Implemented POST /api/v1/operations/
+
+- Allow superusers and planners only. Keep SessionAuthentication and CSRF checks.
+- Accept only the seven fields in `TransportOperationCreateSerializer`.
+  Reject client-supplied BT, container, status and other unexpected fields.
+  Return the existing read representation on success (reference §6.9).
+
 ### Deferred API work and open risks
 
 - Deferred work includes the fuel cost report, oil change status, computed
-  tire usage, general filtering/search and all writes. Operation creation is first.
+  tire usage and general filtering/search. Assignment, start, completion
+  and cancellation services exist. Their write endpoints remain pending.
+- BookingContainer reassignment after creation needs a separate business decision.
+  Locking across independent PostgreSQL connections remains untested.
 - TransportOperationAdmin can bypass services. Inventory and logistics
   bulk actions lack explicit action permissions. find_resource_conflicts
   omits containers. confirm_purchase_receipt lacks dedicated service tests.
  
 ## 7. Testing Requirements
 
-Latest documented full run after the inventory API passed all 218 tests.
+Latest verified full run after the BookingContainer fix passed all 239 tests.
  
 Before completing a task:
  
