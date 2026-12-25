@@ -17,7 +17,7 @@ class AccountAdminTests(TestCase):
     def setUpTestData(cls):
         cls.secret = token_urlsafe(24)
         cls.admin = User.objects.create_superuser(
-            username="DEMO-AZIZ-admin", email="", password=cls.secret,
+            username="DEMO-AZIZ-admin", email="DEMO-AZIZ-admin@example.test", password=cls.secret,
         )
         cls.employee = User.objects.create_user(
             username="DEMO-AZIZ-employee", email="DEMO-AZIZ-old@example.test",
@@ -116,12 +116,26 @@ class AccountAdminTests(TestCase):
                 self.assertIn("email", response.context["adminform"].form.errors)
         self.assertEqual(User.objects.count(), 2)
 
-    def test_inactive_legacy_address_reserved(self):
+    def test_inactive_canonical_address_reserved(self):
         self.employee.is_active = False
-        self.employee.email = "\tDEMO-AZIZ-new@Example.Test "
+        self.employee.email = "demo-aziz-new@example.test"
         self.employee.save()
+        self.assert_inactive_address_reserved("demo-aziz-new@example.test")
+
+    def test_inactive_legacy_address_reserved(self):
+        stored = "\tDEMO-AZIZ-new@Example.Test "
+        User.objects.filter(pk=self.employee.pk).update(is_active=False, email=stored)
+        self.assert_inactive_address_reserved(stored)
+
+    def assert_inactive_address_reserved(self, stored):
+        self.employee.refresh_from_db()
+        self.assertFalse(self.employee.is_active)
+        self.assertEqual(self.employee.email, stored)
         response = self.client.post(self.add_url, self.creation)
-        self.assertIn("email", response.context["adminform"].form.errors)
+        self.assertTrue(response.context["adminform"].form.has_error("email", "unique"))
+        self.employee.refresh_from_db()
+        self.assertEqual(self.employee.email, stored)
+        self.assertEqual(User.objects.count(), 2)
 
     def test_creation_requires_matching_strong_passwords(self):
         for first, second in ((self.secret, token_urlsafe(24)), ("123", "123"), ("", "")):
@@ -153,7 +167,19 @@ class AccountAdminTests(TestCase):
         self.assertEqual(saved.email, "demo-aziz-new@example.test")
         self.assertEqual(self.client.post(self.edit_url, profile).status_code, 302)
 
-    def test_legacy_login_and_self_edit(self):
+    def test_admin_login_and_self_edit(self):
+        self.assert_admin_login_and_self_edit()
+
+    def test_legacy_admin_login_and_empty_email_correction(self):
+        User.objects.filter(pk=self.admin.pk).update(email="")
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.email, "")
+        self.assert_admin_login_and_self_edit()
+
+    def assert_admin_login_and_self_edit(self):
+        username = self.admin.username
+        original_password = self.admin.password
+        original_email = self.admin.email
         self.client.logout()
         response = self.client.post(reverse("admin:login"), {
             "username": self.admin.username, "password": self.secret,
@@ -161,14 +187,20 @@ class AccountAdminTests(TestCase):
         self.assertEqual(response.status_code, 302)
         url = reverse("admin:accounts_user_change", args=[self.admin.pk])
         self.assertEqual(self.client.get(url).status_code, 200)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.email, original_email)
         for value in ("", self.employee.email.upper()):
             response = self.client.post(url, dict(self.profile, email=value))
             self.assertIn("email", response.context["adminform"].form.errors)
         data = dict(self.profile, is_active="", is_staff="", is_superuser="")
         attempt = self.client.post(url, dict(data, account_status="inactive"))
         self.assertContains(attempt, "accès de ce compte sont protégés")
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.email, original_email)
         self.assertEqual(self.client.post(url, data).status_code, 302)
         self.admin.refresh_from_db()
+        self.assertEqual(self.admin.username, username)
+        self.assertEqual(self.admin.password, original_password)
         self.assertEqual(self.admin.email, "demo-aziz-new@example.test")
         self.assertTrue(self.admin.is_active and self.admin.is_staff and self.admin.is_superuser)
         self.assertEqual(self.client.get(self.list_url).status_code, 200)

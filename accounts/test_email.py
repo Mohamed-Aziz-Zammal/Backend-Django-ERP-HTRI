@@ -96,9 +96,9 @@ class UserEmailValidationTests(SimpleTestCase):
 class UserEmailAvailabilityTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        cls.owner = User.objects.create_user(username="DEMO-AZIZ-owner", email=ADDRESS)
+        cls.owner = User.objects.create_user(username="DEMO-AZIZ-owner", email=CANONICAL)
         cls.other = User.objects.create_user(
-            username="DEMO-AZIZ-other", email="DEMO-AZIZ-other@example.test",
+            username="DEMO-AZIZ-other", email="demo-aziz-other@example.test",
         )
 
     def test_available_and_self_exclusion(self):
@@ -111,21 +111,28 @@ class UserEmailAvailabilityTests(TestCase):
                 CANONICAL, queryset=User.objects.all(), exclude_pk=self.owner.pk,
             ))
 
-    def test_duplicates_preserve_stored_values(self):
-        for stored in (CANONICAL, ADDRESS, f" {ADDRESS} ", f"\t{ADDRESS}\t",
-                       f"\u00a0{ADDRESS}\u00a0"):
+    def test_canonical_duplicate_preserves_stored_value(self):
+        self.assert_duplicate_preserved(CANONICAL)
+
+    def test_legacy_duplicates_preserve_stored_values(self):
+        for stored in (ADDRESS, f" {ADDRESS} ", f"\t{ADDRESS}\t", f"\u00a0{ADDRESS}\u00a0"):
             with self.subTest(stored=stored):
                 User.objects.filter(pk=self.owner.pk).update(email=stored)
-                with self.assertNumQueries(1), self.assertRaises(ValidationError) as error:
-                    validate_email_availability(
-                        CANONICAL, queryset=User.objects.all(), exclude_pk=self.other.pk,
-                    )
-                self.assertEqual(error.exception.code, "unique")
-                self.assertEqual(
-                    error.exception.messages, ["Cette adresse électronique est déjà utilisée."],
-                )
-                self.owner.refresh_from_db()
-                self.assertEqual(self.owner.email, stored)
+                self.assert_duplicate_preserved(stored)
+
+    def assert_duplicate_preserved(self, stored):
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.email, stored)
+        with self.assertNumQueries(1), self.assertRaises(ValidationError) as error:
+            validate_email_availability(
+                CANONICAL, queryset=User.objects.all(), exclude_pk=self.other.pk,
+            )
+        self.assertEqual(error.exception.code, "unique")
+        self.assertEqual(
+            error.exception.messages, ["Cette adresse électronique est déjà utilisée."],
+        )
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.email, stored)
 
     def test_inactive_reservation_and_queryset_scope(self):
         User.objects.filter(pk=self.owner.pk).update(is_active=False)
