@@ -1,8 +1,14 @@
+import json
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.test import Client
 from django.urls import reverse
 
-from core.roles import DATA_ENTRY, DISPATCHER, PLANNER
+from core.roles import DATA_ENTRY, DISPATCHER, FLEET_MANAGER, PLANNER
+from operations.models import OperationHistory, TransportOperation
+from operations.serializers import TransportOperationSerializer
 from operations.tests import OperationTestBase
 
 
@@ -72,7 +78,139 @@ class OperationReadApiTests(OperationTestBase):
 
         self.assertIsNone(data["booking_reference"])
 
-    def test_writing_is_not_allowed_yet(self):
+    def test_other_writes_remain_unavailable(self):
         self.login(PLANNER)
-        response = self.client.post(self.list_url, {})
-        self.assertEqual(response.status_code, 405)
+        self.assertEqual(self.client.post(self.detail_url, {}).status_code, 405)
+        for url in (self.list_url, self.detail_url):
+            for method in ("put", "patch", "delete"):
+                with self.subTest(url=url, method=method):
+                    self.assertEqual(getattr(self.client, method)(url).status_code, 405)
+
+
+class OperationCreateApiTests(OperationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("operation-list")
+        self.payload = {
+            "booking_container": self.booking_container.pk,
+            "flow": "EXPORT",
+            "operation_type": "DELIVERY",
+            "planned_start_at": self.start.isoformat(),
+        }
+
+    def login(self, *roles, superuser=False):
+        name = "-".join(roles) or "user"
+        user = get_user_model().objects.create_user(
+            username=f"DEMO-AZIZ-{name}", is_superuser=superuser,
+        )
+        for role in roles:
+            user.groups.add(Group.objects.get_or_create(name=role)[0])
+        self.client.force_login(user)
+        return user
+
+    def post(self, data, **headers):
+        return self.client.post(self.url, json.dumps(data), content_type="application/json", **headers)
+
+    def assert_rejected(self, data, field=None, status=400):
+        response = self.post(data)
+        self.assertEqual(response.status_code, status)
+        if field:
+            self.assertIn(field, response.json())
+        self.assertFalse(TransportOperation.objects.exists())
+        self.assertFalse(OperationHistory.objects.exists())
+
+    def test_rejected_roles(self):
+        self.assert_rejected(self.payload, status=403)
+        for roles in ((), (DATA_ENTRY,), (DISPATCHER,), (FLEET_MANAGER,)):
+            with self.subTest(roles=roles):
+                self.login(*roles)
+                self.assert_rejected(self.payload, status=403)
+                expected = 200 if DISPATCHER in roles else 403
+                self.assertEqual(self.client.get(self.url).status_code, expected)
+
+    def test_allowed_roles_and_response(self):
+        for roles, admin in (((PLANNER,), False), ((PLANNER, DISPATCHER), False), ((), True)):
+            with self.subTest(roles=roles, superuser=admin):
+                user = self.login(*roles, superuser=admin)
+                response = self.post(self.payload)
+                self.assertEqual(response.status_code, 201)
+                operation = TransportOperation.objects.get(pk=response.json()["id"])
+                self.assertEqual(response.json(), TransportOperationSerializer(operation).data)
+                detail = reverse("operation-detail", args=[operation.pk])
+                self.assertEqual(response.json(), self.client.get(detail).json())
+                self.assertEqual(operation.history.get().changed_by, user)
+                self.assertEqual(operation.container, self.container)
+                self.assertEqual(operation.status, "PLANNED")
+                self.assertEqual(operation.rotations, 1)
+                self.assertEqual(operation.departure, "")
+                self.assertEqual(operation.destination, "")
+
+    def test_session_csrf(self):
+        self.client = Client(enforce_csrf_checks=True)
+        self.login(PLANNER)
+        self.assert_rejected(self.payload, status=403)
+        self.client.get("/api-auth/login/")
+        token = self.client.cookies["csrftoken"].value
+        self.assertEqual(self.post(self.payload, HTTP_X_CSRFTOKEN="invalid").status_code, 403)
+        self.assertFalse(TransportOperation.objects.exists())
+        self.assertFalse(OperationHistory.objects.exists())
+        extra = {"departure": "DEMO-AZIZ-A", "destination": "DEMO-AZIZ-B", "rotations": 2}
+        response = self.post({**self.payload, **extra}, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(response.status_code, 201)
+        operation = TransportOperation.objects.get()
+        for field, value in extra.items():
+            self.assertEqual(getattr(operation, field), value)
+
+    def test_missing_and_null_required_fields(self):
+        self.login(PLANNER)
+        for field in self.payload:
+            with self.subTest(field=field):
+                data = self.payload.copy()
+                del data[field]
+                self.assert_rejected(data, field)
+                self.assert_rejected({**data, field: None}, field)
+
+    def test_invalid_values(self):
+        self.login(PLANNER)
+        for field, values in {
+            "booking_container": [-1, True, 1.5, "invalid"],
+            "flow": ["invalid"],
+            "operation_type": ["invalid"],
+            "planned_start_at": ["invalid"],
+            "departure": ["X" * 256, 42],
+            "destination": ["X" * 256, False],
+            "rotations": [0, -1, 1.5, 1.0, True, "2", "invalid", None],
+        }.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.assert_rejected({**self.payload, field: value}, field)
+
+    def test_forbidden_and_unknown_fields(self):
+        self.login(PLANNER)
+        for field in (
+            "id", "bt_number", "container", "status", "vehicle", "driver", "trailer",
+            "planned_end_at", "actual_started_at", "actual_ended_at", "created_at",
+            "updated_at", "changed_by", "unexpected", "rotatons",
+        ):
+            for value in (None, "", "PLANNED"):
+                with self.subTest(field=field, value=value):
+                    self.assert_rejected({**self.payload, field: value}, field)
+        self.assert_rejected({**self.payload, "container": self.container.pk}, "container")
+
+    def test_non_object_json(self):
+        self.login(PLANNER)
+        for data in ([], [self.payload], "invalid", 42, True, None):
+            with self.subTest(data=data):
+                self.assert_rejected(data)
+
+    def test_existing_bt_fails_final_model_validation(self):
+        self.login(PLANNER)
+        existing = self.build(bt_number="BT-2026-000042")
+        existing.save()
+        before = TransportOperation.objects.values().get()
+        with patch("operations.services._operation_bt_number", return_value=existing.bt_number):
+            response = self.post(self.payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("bt_number", response.json())
+        self.assertEqual(TransportOperation.objects.values().get(), before)
+        self.assertFalse(OperationHistory.objects.exists())

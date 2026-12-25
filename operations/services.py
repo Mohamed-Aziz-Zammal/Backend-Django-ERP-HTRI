@@ -1,14 +1,17 @@
 
+from datetime import datetime
 from functools import reduce
 from operator import or_
+from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from fleet.models import Driver, Trailer, Vehicle
-from logistics.models import Container
+from logistics.models import BookingContainer, Container
 from logistics.services import change_container_status
 
 from .models import OperationHistory, TransportOperation
@@ -80,6 +83,84 @@ def _apply_container_rule(operation, event, changed_by):
     )
 
     return required_status, new_status
+
+
+def _operation_bt_number(operation):
+    year = timezone.localtime(operation.created_at, ZoneInfo("Africa/Tunis")).year
+    return f"BT-{year}-{operation.pk:06d}"
+
+
+def create_operation(
+    *,
+    booking_container=None,
+    flow,
+    operation_type,
+    planned_start_at,
+    changed_by,
+    departure="",
+    destination="",
+    rotations=1,
+):
+    """Create a planned operation and its initial history as one transaction."""
+    if not isinstance(booking_container, BookingContainer) or booking_container.pk is None:
+        raise ValidationError({"booking_container": "Un conteneur de réservation est requis."})
+    if type(rotations) is not int or rotations < 1:
+        raise ValidationError({"rotations": "Le nombre de rotations doit être un entier positif."})
+    if not isinstance(planned_start_at, datetime):
+        raise ValidationError({"planned_start_at": "Date et heure de début invalides."})
+
+    try:
+        with transaction.atomic():
+            try:
+                booking_container = (
+                    BookingContainer.objects
+                    .select_related("container", "booking")
+                    .select_for_update(of=("self",))
+                    .get(pk=booking_container.pk)
+                )
+            except BookingContainer.DoesNotExist as exc:
+                raise ValidationError({
+                    "booking_container": "Le conteneur de réservation sélectionné n'existe plus."
+                }) from exc
+
+            operation = TransportOperation(
+                bt_number=f"TMP-{uuid4().hex}",
+                booking_container=booking_container,
+                container=booking_container.container,
+                flow=flow,
+                operation_type=operation_type,
+                planned_start_at=planned_start_at,
+                status=TransportOperation.Status.PLANNED,
+                departure=departure,
+                destination=destination,
+                rotations=rotations,
+            )
+            operation.full_clean()
+            operation.save(force_insert=True)
+
+            # Both the primary key and created_at are assigned by the first save.
+            operation.bt_number = _operation_bt_number(operation)
+            operation.full_clean()
+            operation.save(update_fields=["bt_number", "updated_at"])
+            OperationHistory.objects.create(
+                operation=operation,
+                previous_status=None,
+                new_status=operation.status,
+                changed_by=changed_by,
+                container_status_before=None,
+                container_status_after=None,
+            )
+            return operation
+    except IntegrityError as exc:
+        # PostgreSQL may detect a concurrent duplicate after full_clean().
+        cause = exc.__cause__
+        if (
+            getattr(cause, "sqlstate", None) == "23505"
+            and cause.diag.table_name == TransportOperation._meta.db_table
+            and cause.diag.constraint_name == "operations_transport_operation_bt_number_key"
+        ):
+            raise ValidationError({"bt_number": "Ce numéro de BT existe déjà."}) from exc
+        raise
 
 
 def find_resource_conflicts(

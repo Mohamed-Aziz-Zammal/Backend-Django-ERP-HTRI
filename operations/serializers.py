@@ -1,6 +1,12 @@
+from collections.abc import Mapping
+
 from rest_framework import serializers
+from rest_framework.utils.html import is_html_input
+
+from logistics.models import BookingContainer
 
 from .models import TransportOperation
+from .services import create_operation
 
 
 class TransportOperationSerializer(serializers.ModelSerializer):
@@ -37,3 +43,40 @@ class TransportOperationSerializer(serializers.ModelSerializer):
             "actual_started_at", "actual_ended_at", "departure",
             "destination", "rotations",
         ]
+
+
+class TransportOperationCreateSerializer(serializers.Serializer):
+    booking_container = serializers.PrimaryKeyRelatedField(
+        queryset=BookingContainer.objects.select_related("container", "booking"),
+        pk_field=serializers.IntegerField(),
+    )
+    flow = serializers.ChoiceField(choices=TransportOperation.Flow.choices)
+    operation_type = serializers.ChoiceField(choices=TransportOperation.OperationType.choices)
+    planned_start_at = serializers.DateTimeField()
+    departure = serializers.CharField(max_length=255, allow_blank=True, default="")
+    destination = serializers.CharField(max_length=255, allow_blank=True, default="")
+    rotations = serializers.IntegerField(min_value=1, default=1)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, Mapping):
+            return super().to_internal_value(data)
+
+        errors = {
+            key: ["Ce champ n'est pas autorisé."]
+            for key in data if key not in self.fields
+        }
+        # DRF normally coerces numbers to strings and accepts integral floats.
+        for key in ("departure", "destination"):
+            if key in data and not isinstance(data[key], str):
+                errors[key] = ["Une chaîne de caractères est requise."]
+        for key in ("booking_container", "rotations"):
+            if key in data and type(data[key]) is not int and not (
+                is_html_input(data) and isinstance(data[key], str) and data[key].isdecimal()
+            ):
+                errors[key] = ["Un entier est requis."]
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().to_internal_value(data)
+
+    def create(self, validated_data):
+        return create_operation(**validated_data)
