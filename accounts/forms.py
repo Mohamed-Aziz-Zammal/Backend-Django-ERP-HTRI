@@ -3,11 +3,13 @@ from django.contrib.auth.forms import (
     AdminPasswordChangeForm, UserChangeForm, UserCreationForm,
 )
 from django.contrib.auth.models import Group
-from django.db.models import F, Func, Value
-from django.db.models.functions import Lower
 
 from core.roles import ALL_ROLES, DATA_ENTRY, DISPATCHER, FLEET_MANAGER, PLANNER
 
+from .email import (
+    USER_EMAIL_ERROR_MESSAGES, USER_EMAIL_MAX_LENGTH, _prepare_user_email,
+    validate_email_availability,
+)
 from .models import User
 
 
@@ -28,6 +30,16 @@ class BusinessRoleField(forms.ModelMultipleChoiceField):
         return ROLE_LABELS[obj.name]
 
 
+class UserEmailField(forms.EmailField):
+    default_error_messages = USER_EMAIL_ERROR_MESSAGES
+
+    def __init__(self, **kwargs):
+        super().__init__(max_length=USER_EMAIL_MAX_LENGTH, **kwargs)
+
+    def to_python(self, value):
+        return super().to_python(_prepare_user_email(value))
+
+
 class AccountEmailForm(forms.ModelForm):
     business_roles = BusinessRoleField(
         label="Rôles métier", required=False, widget=forms.CheckboxSelectMultiple,
@@ -38,14 +50,7 @@ class AccountEmailForm(forms.ModelForm):
         label="Statut du compte", widget=forms.RadioSelect,
         choices=(("active", "Actif"), ("inactive", "Inactif")),
     )
-    email = forms.EmailField(
-        label="Adresse électronique",
-        max_length=254,
-        error_messages={
-            "required": "L’adresse électronique est obligatoire.",
-            "invalid": "Saisissez une adresse électronique valide.",
-        },
-    )
+    email = UserEmailField(label="Adresse électronique")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -77,15 +82,10 @@ class AccountEmailForm(forms.ModelForm):
         return data
 
     def clean_email(self):
-        email = self.cleaned_data["email"].lower()
-        # Match legacy addresses padded with whitespace, including tabs.
-        trimmed = Func(
-            F("email"), Value("^[[:space:]\u00a0]+|[[:space:]\u00a0]+$"),
-            Value(""), Value("g"), function="REGEXP_REPLACE",
+        email = self.cleaned_data["email"]
+        validate_email_availability(
+            email, queryset=User.objects.all(), exclude_pk=self.instance.pk,
         )
-        users = User.objects.alias(normalized_email=Lower(trimmed))
-        if users.exclude(pk=self.instance.pk).filter(normalized_email=email).exists():
-            raise forms.ValidationError("Cette adresse électronique est déjà utilisée.")
         return email
 
 
