@@ -57,6 +57,7 @@ class FleetMonitoringTests(TestCase):
     def login(self, role=FLEET_MANAGER, superuser=False):
         name = "admin" if superuser else (role or "user")
         user = get_user_model().objects.create_user(
+            email=f"DEMO-AZIZ-monitor-{name}@example.test",
             username=f"DEMO-AZIZ-{name}", is_superuser=superuser
         )
         if role:

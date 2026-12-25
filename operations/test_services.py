@@ -15,6 +15,7 @@ class AssignResourcesTests(OperationTestBase):
     def setUp(self):
         super().setUp()
         self.user = get_user_model().objects.create_user(
+            email="DEMO-AZIZ-op-assign@example.test",
             username="demo-aziz-dispatcher",
             password="not-a-real-password",
         )

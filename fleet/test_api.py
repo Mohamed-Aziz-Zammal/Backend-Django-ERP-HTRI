@@ -27,6 +27,7 @@ class FleetReadApiTests(TestCase):
 
     def login(self, role=None, superuser=False):
         user = get_user_model().objects.create_user(
+            email=f"DEMO-AZIZ-fleet-{'admin' if superuser else role or 'user'}@example.test",
             username=f"DEMO-AZIZ-{role or 'user'}", is_superuser=superuser
         )
         if role:

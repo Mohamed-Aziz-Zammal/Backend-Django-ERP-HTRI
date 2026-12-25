@@ -23,6 +23,7 @@ class OperationReadApiTests(OperationTestBase):
 
     def login(self, role=None, superuser=False):
         user = get_user_model().objects.create_user(
+            email=f"DEMO-AZIZ-op-read-{'admin' if superuser else role or 'user'}@example.test",
             username=f"DEMO-AZIZ-{role or 'user'}",
             password="not-a-real-password",
             is_superuser=superuser,
@@ -101,6 +102,7 @@ class OperationCreateApiTests(OperationTestBase):
     def login(self, *roles, superuser=False):
         name = "-".join(roles) or "user"
         user = get_user_model().objects.create_user(
+            email=f"DEMO-AZIZ-op-write-{'admin' if superuser else name}@example.test",
             username=f"DEMO-AZIZ-{name}", is_superuser=superuser,
         )
         for role in roles:

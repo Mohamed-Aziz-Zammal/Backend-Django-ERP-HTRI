@@ -60,12 +60,19 @@ class MaintenanceReadApiTests(TestCase):
     def setUpTestData(cls):
         cls.category = MaintenanceCategory.objects.create(name="DEMO-AZIZ-Entretien")
         cls.kind = TireType.objects.create(name="DEMO-AZIZ-Type")
-        cls.inspector = get_user_model().objects.create_user(username="DEMO-AZIZ-inspector")
+        cls.inspector = get_user_model().objects.create_user(
+            username="DEMO-AZIZ-inspector",
+            email="DEMO-AZIZ-maint-inspector@example.test",
+        )
         cls.records = cls.create_records(1)
 
     def login(self, role=FLEET_MANAGER, superuser=False):
         name = "admin" if superuser else (role or "user")
-        user = get_user_model().objects.create_user(username=f"DEMO-AZIZ-{name}", is_superuser=superuser)
+        user = get_user_model().objects.create_user(
+            username=f"DEMO-AZIZ-{name}",
+            email=f"DEMO-AZIZ-maint-{name}@example.test",
+            is_superuser=superuser,
+        )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
         self.client.force_login(user)

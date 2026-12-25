@@ -70,7 +70,11 @@ class InventoryReadApiTests(TestCase):
 
     def login(self, role=FLEET_MANAGER, superuser=False):
         name = "admin" if superuser else (role or "user")
-        user = get_user_model().objects.create_user(username=f"DEMO-AZIZ-{name}", is_superuser=superuser)
+        user = get_user_model().objects.create_user(
+            username=f"DEMO-AZIZ-{name}",
+            email=f"DEMO-AZIZ-stock-{name}@example.test",
+            is_superuser=superuser,
+        )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
         self.client.force_login(user)

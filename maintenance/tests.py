@@ -193,6 +193,7 @@ class TireInspectionTests(TestCase):
         self.User = get_user_model()
 
         self.user = self.User.objects.create_user(
+            email="DEMO-AZIZ-tire-inspector@example.test",
             username="test_inspector",
             password="test-password"
         )

@@ -43,11 +43,15 @@ class LogisticsReadApiTests(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.author = get_user_model().objects.create_user(username="DEMO-AZIZ-author")
+        cls.author = get_user_model().objects.create_user(
+            username="DEMO-AZIZ-author",
+            email="DEMO-AZIZ-log-author@example.test",
+        )
         cls.records = cls.create_records(1)
 
     def login(self, role=None, superuser=False):
         user = get_user_model().objects.create_user(
+            email=f"DEMO-AZIZ-log-{'admin' if superuser else role or 'user'}@example.test",
             username=f"DEMO-AZIZ-{role or 'user'}", is_superuser=superuser
         )
         if role:

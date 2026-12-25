@@ -23,6 +23,7 @@ class OperationLifecycleTests(OperationTestBase):
     def setUp(self):
         super().setUp()
         self.user = get_user_model().objects.create_user(
+            email="DEMO-AZIZ-op-life@example.test",
             username="demo-aziz-lifecycle",
             password="not-a-real-password",
         )

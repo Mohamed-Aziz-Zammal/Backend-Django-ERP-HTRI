@@ -13,6 +13,7 @@ class CurrentUserApiTests(TestCase):
 
     def login(self, *roles, superuser=False):
         user = get_user_model().objects.create_user(
+            email="DEMO-AZIZ-me-user@example.test",
             username="DEMO-AZIZ-user",
             first_name="DEMO-AZIZ",
             last_name="Test",

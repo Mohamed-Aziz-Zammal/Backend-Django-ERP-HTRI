@@ -15,7 +15,10 @@ from operations.tests import OperationTestBase
 class CreateOperationTests(OperationTestBase):
     def setUp(self):
         super().setUp()
-        self.user = get_user_model().objects.create_user(username="DEMO-AZIZ-planner")
+        self.user = get_user_model().objects.create_user(
+            username="DEMO-AZIZ-planner",
+            email="DEMO-AZIZ-op-plan@example.test",
+        )
         self.inputs = {
             "booking_container": self.booking_container,
             "flow": TransportOperation.Flow.EXPORT,
