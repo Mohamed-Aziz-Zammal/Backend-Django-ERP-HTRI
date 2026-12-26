@@ -66,6 +66,14 @@ architectural decisions.
 - Do not add VAT, tax or accounting rules without an explicit decision.
 - Demo and test data must start with DEMO-AZIZ-.
  
+### User accounts
+
+- Reuse the email normalization and validation in `accounts/email.py`.
+  Preserve required canonical emails and both PostgreSQL constraints.
+- Review bulk user writes for bypasses of Python validation and `User.save()`.
+- Keep business roles separate from administrative privileges.
+  See `docs/PROJECT_REFERENCE.md` §§6.1 and 6.9 for account rules and the API contract.
+
 ## 6. API Rules
  
 - DRF does not call model clean(): validate writes through services.
@@ -119,7 +127,8 @@ list and an unpaginated detail at `<resource>/{id}/`. One listed group suffices.
  
 ## 7. Testing Requirements
 
-Latest verified full run after the BookingContainer fix passed all 239 tests.
+Phase 1 Step 9 verified 329 passing backend tests, including 96 in `accounts`.
+Use these counts as a historical baseline as the suite evolves.
  
 Before completing a task:
  
