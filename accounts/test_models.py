@@ -1,7 +1,10 @@
 from secrets import token_urlsafe
 
 from django.core.exceptions import ValidationError
+from django.db import connection
+from django.db.models.signals import pre_save
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.deprecation import RemovedInDjango60Warning
 
@@ -208,3 +211,109 @@ class UserUpdateTests(TestCase):
         self.assertEqual(user.email, CANONICAL)
         user.refresh_from_db()
         self.assertEqual(user.email, CANONICAL)
+
+    def test_pk_only_implicit_save_preserves_newer_profile(self):
+        user = User.objects.only("id").get(pk=self.user.pk)
+        deferred = {f.attname for f in User._meta.concrete_fields if not f.primary_key}
+        self.assertEqual(user.get_deferred_fields(), deferred)
+        User.objects.filter(pk=user.pk).update(first_name=NAME, is_active=False)
+        profile = User.objects.filter(pk=user.pk).values("first_name", "is_active", "email")
+        writes = []
+
+        def record_fields(sender, instance, update_fields, **kwargs):
+            if instance is user:
+                writes.append(update_fields)
+
+        pre_save.connect(record_fields, sender=User)
+        self.addCleanup(pre_save.disconnect, record_fields, sender=User)
+        # Only the email should be fetched for validation and written back.
+        with CaptureQueriesContext(connection) as queries:
+            user.save()
+        self.assertEqual([q["sql"].split()[0] for q in queries], ["SELECT", "UPDATE"])
+        self.assertEqual(writes, [{"email"}])
+        self.assertEqual(user.get_deferred_fields(), deferred - {"email"})
+        self.assertEqual(user.email, OLD)
+        self.assertEqual(profile.get(), {"first_name": NAME, "is_active": False, "email": OLD})
+
+    def test_pk_only_profile_assignment(self):
+        for fields in (None, ["first_name"]):
+            with self.subTest(fields=fields):
+                user = User.objects.only("id").get(pk=self.user.pk)
+                user.first_name = NAME if fields is None else "DEMO-AZIZ-explicit"
+                # A single UPDATE must suffice without fetching the deferred email.
+                with self.assertNumQueries(1):
+                    user.save(update_fields=fields)
+                self.assertIn("email", user.get_deferred_fields())
+                self.user.refresh_from_db()
+                self.assertEqual(self.user.first_name, user.first_name)
+                self.assertEqual(self.user.email, OLD)
+                self.assertEqual(self.user.username, NAME)
+
+    def test_pk_only_email_assignment(self):
+        User.objects.filter(pk=self.user.pk).update(first_name=NAME)
+        user = User.objects.only("id").get(pk=self.user.pk)
+        user.email = RAW
+        with self.assertNumQueries(1):
+            user.save()
+        self.assertEqual(user.email, CANONICAL)
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.email, self.user.first_name), (CANONICAL, NAME))
+
+        user = User.objects.only("id").get(pk=self.user.pk)
+        user.email = "DEMO-AZIZ-invalid"
+        with self.assertNumQueries(0), self.assertRaises(ValidationError) as error:
+            user.save()
+        self.assertEqual(error.exception.error_dict["email"][0].code, "invalid")
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.email, self.user.first_name), (CANONICAL, NAME))
+
+    def test_update_or_create_uses_separate_defaults(self):
+        options = {
+            "username": "DEMO-AZIZ-upsert",
+            "create_defaults": {"email": RAW, "first_name": NAME},
+            "defaults": {"email": " DEMO-AZIZ-Updated@EXAMPLE.TEST "},
+        }
+        user, created = User.objects.update_or_create(**options)
+        self.assertTrue(created)
+        user.refresh_from_db()
+        self.assertEqual((user.email, user.first_name), (CANONICAL, NAME))
+
+        updated, created = User.objects.update_or_create(**options)
+        self.assertFalse(created)
+        self.assertEqual(updated.pk, user.pk)
+        updated.refresh_from_db()
+        self.assertEqual(updated.email, "demo-aziz-updated@example.test")
+        self.assertEqual(updated.first_name, NAME)
+
+    def test_update_or_create_rejects_invalid_creation(self):
+        username = "DEMO-AZIZ-rejected"
+        for defaults, code in (({}, "required"), ({"email": "DEMO-AZIZ-invalid"}, "invalid")):
+            with self.subTest(code=code):
+                with self.assertRaises(ValidationError) as error:
+                    User.objects.update_or_create(username=username, defaults=defaults)
+                self.assertEqual(error.exception.error_dict["email"][0].code, code)
+                self.assertFalse(User.objects.filter(username=username).exists())
+
+    def test_update_or_create_rejects_entire_invalid_update(self):
+        with self.assertRaises(ValidationError) as error:
+            User.objects.update_or_create(
+                username=NAME, defaults={"first_name": NAME, "email": "DEMO-AZIZ-invalid"},
+            )
+        self.assertEqual(error.exception.error_dict["email"][0].code, "invalid")
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.email, self.user.first_name), (OLD, ""))
+
+    def test_update_or_create_profile_only(self):
+        with CaptureQueriesContext(connection) as queries:
+            user, created = User.objects.update_or_create(
+                username=NAME, defaults={"first_name": NAME}, create_defaults={"email": ""},
+            )
+        self.assertFalse(created)
+        self.assertEqual(user.pk, self.user.pk)
+        # Only the lookup should read data. Ignore transaction savepoints.
+        self.assertEqual(sum(q["sql"].startswith("SELECT") for q in queries), 1)
+        updates = [q["sql"] for q in queries if q["sql"].startswith("UPDATE")]
+        self.assertEqual(len(updates), 1)
+        self.assertNotIn('"email"', updates[0].split(" WHERE ")[0])
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.first_name, self.user.email), (NAME, OLD))
