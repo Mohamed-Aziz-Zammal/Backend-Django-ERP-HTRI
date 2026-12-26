@@ -11,6 +11,7 @@ from .email import (
 )
 from .forms import AccountChangeForm, AccountCreationForm, UserEmailField
 from .models import User
+from .test_migrations import historical_schema
 
 
 ADDRESS = "DEMO-AZIZ-Mail.First+Tag@Example.Test"
@@ -114,6 +115,7 @@ class UserEmailAvailabilityTests(TestCase):
     def test_canonical_duplicate_preserves_stored_value(self):
         self.assert_duplicate_preserved(CANONICAL)
 
+    @historical_schema
     def test_legacy_duplicates_preserve_stored_values(self):
         for stored in (ADDRESS, f" {ADDRESS} ", f"\t{ADDRESS}\t", f"\u00a0{ADDRESS}\u00a0"):
             with self.subTest(stored=stored):

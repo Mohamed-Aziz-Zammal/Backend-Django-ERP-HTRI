@@ -1,10 +1,13 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.models import Group
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError
 from django.db.models import Prefetch
 
 from core.roles import ALL_ROLES
 
+from .email import USER_EMAIL_ERROR_MESSAGES
 from .forms import (
     ROLE_LABELS, AccountChangeForm, AccountCreationForm, AccountPasswordForm, is_employee,
 )
@@ -50,6 +53,34 @@ class AccountAdmin(UserAdmin):
         ("Sécurité", {"fields": ("password",)}),
         ("Historique", {"fields": ("last_login", "date_joined")}),
     )
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except IntegrityError as error:
+            diag = getattr(error.__cause__, "diag", None)
+            if not (
+                request.method == "POST"
+                and getattr(diag, "sqlstate", None) == "23505"
+                and diag.table_name == User._meta.db_table
+                and diag.constraint_name == "accounts_user_email_uniq"
+            ):
+                raise
+        # Django has rolled back its atomic block. Force an invalid bound
+        # form even if the competing account disappears before redisplay.
+        request.account_email_conflict = True
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if not getattr(request, "account_email_conflict", False):
+            return form
+
+        class ConflictForm(form):
+            def clean_email(self):
+                raise ValidationError(USER_EMAIL_ERROR_MESSAGES["unique"], code="unique")
+
+        return ConflictForm
 
     def get_queryset(self, request):
         users = super().get_queryset(request)

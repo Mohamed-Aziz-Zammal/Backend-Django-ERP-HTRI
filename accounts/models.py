@@ -1,9 +1,20 @@
 
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
-from django.db import router
+from django.db import models, router
 
-from .email import validate_user_email
+from .email import USER_EMAIL_ERROR_MESSAGES, USER_EMAIL_MAX_LENGTH, validate_user_email
+from .fields import AccountEmailField
+from .managers import AccountUserManager
+
+
+# Frozen Python whitespace set. U3 only checks ASCII case in PostgreSQL.
+EMAIL_WHITESPACE = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 class User(AbstractUser):
@@ -13,10 +24,43 @@ class User(AbstractUser):
     Business roles use Django Groups.
     """
 
+    email = AccountEmailField(
+        "Adresse électronique", max_length=USER_EMAIL_MAX_LENGTH, blank=False, null=False,
+    )
+    objects = AccountUserManager()
+
     class Meta:
         db_table = "accounts_user"
         verbose_name = "Utilisateur"
         verbose_name_plural = "Utilisateurs"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["email"], name="accounts_user_email_uniq",
+                violation_error_code="unique",
+                violation_error_message=USER_EMAIL_ERROR_MESSAGES["unique"],
+            ),
+            models.CheckConstraint(
+                name="accounts_user_email_canonical_ck",
+                condition=(
+                    ~models.Q(email="")
+                    & models.Q(email=models.Func(
+                        "email", models.Value(EMAIL_WHITESPACE),
+                        function="BTRIM", output_field=models.CharField(),
+                    ))
+                    & models.Q(email=models.Func(
+                        "email", models.Value("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), models.Value(""),
+                        function="TRANSLATE", output_field=models.CharField(),
+                    ))
+                ),
+                violation_error_code="invalid",
+                violation_error_message=USER_EMAIL_ERROR_MESSAGES["invalid"],
+            ),
+        ]
+
+    def clean(self):
+        # Keep username normalization. AbstractUser.clean() would normalize
+        # email again even when the field failed validation or was excluded.
+        AbstractBaseUser.clean(self)
 
     def save(self, *args, force_insert=False, force_update=False, using=None, update_fields=None):
         # Preserve Django 5.2's deprecated positional arguments and warnings.

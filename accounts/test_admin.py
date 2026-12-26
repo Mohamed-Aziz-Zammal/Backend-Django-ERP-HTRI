@@ -1,8 +1,9 @@
 from secrets import token_urlsafe
+from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth.models import Group, Permission
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, reverse
@@ -10,6 +11,7 @@ from django.urls import NoReverseMatch, reverse
 from core.roles import ALL_ROLES, DATA_ENTRY, DISPATCHER, PLANNER
 
 from .models import User
+from .test_migrations import historical_schema
 
 
 class AccountAdminTests(TestCase):
@@ -104,6 +106,40 @@ class AccountAdminTests(TestCase):
         self.assertFalse(user.is_staff or user.is_superuser)
         self.assertFalse(user.groups.exists() or user.user_permissions.exists())
 
+    def test_late_email_conflict_on_add_and_change(self):
+        account_admin = admin.site._registry[User]
+        save = account_admin.save_model
+
+        def conflict(request, obj, form, change):
+            # Insert after form validation. Rollback removes this synthetic
+            # competitor too, so redisplay must never retry the write.
+            User.objects.create_user("DEMO-AZIZ-competitor", obj.email)
+            save(request, obj, form, change)
+
+        change = dict(self.profile, roles_present="1", account_status="inactive")
+        for url, data in ((self.add_url, self.creation), (self.edit_url, change)):
+            with self.subTest(url=url), patch.object(account_admin, "save_model", side_effect=conflict) as write:
+                response = self.client.post(url, data)
+                write.assert_called_once()
+                self.assertContains(response, "Cette adresse électronique est déjà utilisée.")
+                self.assertTrue(response.context["adminform"].form.has_error("email", "unique"))
+                self.assertContains(response, self.profile["first_name"])
+                self.assertNotIn(self.secret.encode(), response.content)
+                self.assertEqual(User.objects.count(), 2)
+                self.employee.refresh_from_db()
+                self.assertEqual(self.employee.email, "demo-aziz-old@example.test")
+                self.assertTrue(self.employee.is_active)
+
+    def test_unrelated_integrity_error_propagates(self):
+        def duplicate_username(request, obj, form, change):
+            User.objects.create_user(self.employee.username, obj.email)
+
+        with patch.object(admin.site._registry[User], "save_model", side_effect=duplicate_username):
+            with self.assertRaises(IntegrityError) as error:
+                self.client.post(self.add_url, self.creation)
+        self.assertNotEqual(error.exception.__cause__.diag.constraint_name, "accounts_user_email_uniq")
+        self.assertEqual(User.objects.count(), 2)
+
     def test_invalid_email(self):
         for value in (None, "", "   ", "DEMO-AZIZ-invalid", "DEMO-AZIZ-OLD@example.test"):
             with self.subTest(value=value):
@@ -122,6 +158,7 @@ class AccountAdminTests(TestCase):
         self.employee.save()
         self.assert_inactive_address_reserved("demo-aziz-new@example.test")
 
+    @historical_schema
     def test_inactive_legacy_address_reserved(self):
         stored = "\tDEMO-AZIZ-new@Example.Test "
         User.objects.filter(pk=self.employee.pk).update(is_active=False, email=stored)
@@ -170,6 +207,7 @@ class AccountAdminTests(TestCase):
     def test_admin_login_and_self_edit(self):
         self.assert_admin_login_and_self_edit()
 
+    @historical_schema
     def test_legacy_admin_login_and_empty_email_correction(self):
         User.objects.filter(pk=self.admin.pk).update(email="")
         self.admin.refresh_from_db()

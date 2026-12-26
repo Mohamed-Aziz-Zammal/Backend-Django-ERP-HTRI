@@ -10,6 +10,7 @@ from django.utils.deprecation import RemovedInDjango60Warning
 
 from .email import USER_EMAIL_ERROR_MESSAGES
 from .models import User
+from .test_migrations import historical_schema
 
 
 NAME = "DEMO-AZIZ-model"
@@ -131,10 +132,17 @@ class UserUpdateTests(TestCase):
         self.user.refresh_from_db()
         self.assertEqual((self.user.email, self.user.first_name), (OLD, ""))
 
+    @historical_schema
     def test_unrelated_updates_on_legacy_account(self):
         User.objects.filter(pk=self.user.pk).update(email="")
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, "")
+        self.assert_unrelated_updates("")
+
+    def test_unrelated_updates_on_canonical_account(self):
+        self.assert_unrelated_updates(OLD)
+
+    def assert_unrelated_updates(self, expected_email):
         secret = token_urlsafe(24)
         self.user.set_password(secret)
         login = timezone.now()
@@ -149,7 +157,7 @@ class UserUpdateTests(TestCase):
         self.assertEqual(self.user.last_login, login)
         self.assertFalse(self.user.is_active)
         self.assertEqual(self.user.first_name, NAME)
-        self.assertEqual(self.user.email, "")
+        self.assertEqual(self.user.email, expected_email)
 
     def test_excluded_email_is_untouched(self):
         self.user.email = RAW
@@ -203,14 +211,21 @@ class UserUpdateTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.email, CANONICAL)
 
+    @historical_schema
     def test_explicitly_writing_deferred_email(self):
         User.objects.filter(pk=self.user.pk).update(email=RAW)
+        self.assert_deferred_write(CANONICAL)
+
+    def test_explicitly_writing_canonical_deferred_email(self):
+        self.assert_deferred_write(OLD)
+
+    def assert_deferred_write(self, expected_email):
         user = User.objects.defer("email").get(pk=self.user.pk)
         with self.assertNumQueries(2):
             user.save(update_fields=["email"])
-        self.assertEqual(user.email, CANONICAL)
+        self.assertEqual(user.email, expected_email)
         user.refresh_from_db()
-        self.assertEqual(user.email, CANONICAL)
+        self.assertEqual(user.email, expected_email)
 
     def test_pk_only_implicit_save_preserves_newer_profile(self):
         user = User.objects.only("id").get(pk=self.user.pk)
