@@ -1,6 +1,7 @@
 import json
 from unittest.mock import patch
 
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import Client
@@ -30,7 +31,7 @@ class OperationReadApiTests(OperationTestBase):
         )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
 
     def assert_list_status(self, expected):
         response = self.client.get(self.list_url)
@@ -107,7 +108,7 @@ class OperationCreateApiTests(OperationTestBase):
         )
         for role in roles:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
         return user
 
     def post(self, data, **headers):
@@ -151,7 +152,7 @@ class OperationCreateApiTests(OperationTestBase):
         self.client = Client(enforce_csrf_checks=True)
         self.login(PLANNER)
         self.assert_rejected(self.payload, status=403)
-        self.client.get("/api-auth/login/")
+        self.client.get("/api/v1/auth/csrf/")
         token = self.client.cookies["csrftoken"].value
         self.assertEqual(self.post(self.payload, HTTP_X_CSRFTOKEN="invalid").status_code, 403)
         self.assertFalse(TransportOperation.objects.exists())

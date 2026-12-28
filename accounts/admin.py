@@ -1,5 +1,9 @@
 from django.contrib import admin
+from django.contrib.admin.utils import unquote
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth import logout
+from django.db import transaction
+from django.shortcuts import redirect
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
@@ -12,6 +16,7 @@ from .forms import (
     ROLE_LABELS, AccountChangeForm, AccountCreationForm, AccountPasswordForm, is_employee,
 )
 from .models import User
+from .session_services import revoke_all_user_sessions
 
 
 admin.site.unregister(Group)
@@ -32,6 +37,17 @@ class RoleFilter(admin.SimpleListFilter):
 
 @admin.register(User)
 class AccountAdmin(UserAdmin):
+    @transaction.atomic
+    def user_change_password(self, request, id, form_url=""):
+        response = super().user_change_password(request, id, form_url)
+        if request.method == "POST" and response.status_code == 302:
+            target = int(unquote(id))
+            revoke_all_user_sessions(user_id=target)
+            if request.user.pk == target:
+                logout(request)
+                return redirect("admin:login")
+        return response
+
     add_form = AccountCreationForm
     form = AccountChangeForm
     change_password_form = AccountPasswordForm

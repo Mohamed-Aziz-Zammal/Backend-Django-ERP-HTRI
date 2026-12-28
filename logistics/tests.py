@@ -1,6 +1,7 @@
 
 from unittest.mock import patch
 
+from accounts.testing import force_session
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -145,7 +146,7 @@ class ContainerAdminTests(TestCase):
             password="TestPassword123!"
         )
 
-        self.client.force_login(self.user)
+        force_session(self.client, self.user)
 
         self.container = Container.objects.create(
             container_number="ADMIN-CONTAINER-001",

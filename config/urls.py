@@ -20,8 +20,6 @@ from django.urls import include, path
 
 urlpatterns = [
     path('admin/', admin.site.urls),
-    # Login/logout for the DRF browsable API
-    path('api-auth/', include('rest_framework.urls')),
     
     path('api/v1/', include('accounts.urls')),
     path('api/v1/', include('customers.urls')),

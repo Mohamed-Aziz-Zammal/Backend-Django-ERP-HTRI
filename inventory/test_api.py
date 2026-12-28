@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
@@ -77,7 +78,7 @@ class InventoryReadApiTests(TestCase):
         )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
 
     def urls(self):
         for name, obj in self.records.items():
@@ -250,7 +251,7 @@ class InventoryReadApiTests(TestCase):
                     self.create_records(number)
             for name in self.records:
                 with self.subTest(resource=name, size=size):
-                    with self.assertNumQueries(6 if name in nested else 5):
+                    with self.assertNumQueries(7 if name in nested else 6):  # Includes session authority.
                         response = self.client.get(f"/api/v1/{name}/")
                     rows = response.json()["results"]
                     self.assertEqual(len(rows), size * 2 if name == "stock-movements" else size)

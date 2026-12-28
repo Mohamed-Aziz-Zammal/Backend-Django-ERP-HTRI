@@ -1,3 +1,4 @@
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
@@ -31,7 +32,7 @@ class CustomerReadApiTests(TestCase):
         )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
 
     def assert_access(self, status):
         for url in (self.list_url, self.detail_url):

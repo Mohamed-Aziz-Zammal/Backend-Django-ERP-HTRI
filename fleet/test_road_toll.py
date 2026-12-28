@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 
+from accounts.testing import force_session
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase
 
@@ -195,7 +196,7 @@ class VehicleAdminRoadTollTests(TestCase):
             email="toll-admin@example.com",
             password="not-a-real-password",
         )
-        self.client.force_login(self.admin_user)
+        force_session(self.client, self.admin_user)
 
         today = timezone.localdate()
 

@@ -1,5 +1,6 @@
 from secrets import token_urlsafe
 
+from accounts.testing import force_session
 from django.contrib.auth.hashers import identify_hasher, make_password
 from django.contrib.auth.models import Group, Permission
 from django.db import connection, transaction
@@ -42,7 +43,7 @@ class DeactivationTriggerTests(TestCase):
         self.user.groups.add(technical, roles[PLANNER])
         permission = Permission.objects.get(content_type__app_label="accounts", codename="view_user")
         self.user.user_permissions.add(permission)
-        self.client.force_login(self.admin)
+        force_session(self.client, self.admin)
         response = self.client.post(reverse("admin:accounts_user_change", args=[self.user.pk]), {
             "email": self.user.email, "roles_present": "1", "account_status": "inactive",
             "business_roles": [roles[PLANNER].pk],

@@ -3,6 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import PropertyMock, patch
 
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
@@ -75,7 +76,7 @@ class MaintenanceReadApiTests(TestCase):
         )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
 
     def urls(self):
         for name, obj in self.records.items():
@@ -218,7 +219,7 @@ class MaintenanceReadApiTests(TestCase):
             for name in self.records:
                 with self.subTest(resource=name, rows=size):
                     count = 6 if name == "maintenance-interventions" else 5
-                    with self.assertNumQueries(count):
+                    with self.assertNumQueries(count + 1):  # One session authority lookup.
                         response = self.client.get(f"/api/v1/{name}/")
                     rows = response.json()["results"]
                     self.assertEqual(len(rows), size)

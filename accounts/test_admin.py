@@ -1,6 +1,12 @@
 from secrets import token_urlsafe
 from unittest.mock import patch
+from types import SimpleNamespace
+from uuid import uuid4
+from django.conf import settings
+from django.test import override_settings
+from django.utils import timezone
 
+from accounts.testing import force_session
 from django.contrib import admin
 from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, connection
@@ -12,6 +18,19 @@ from core.roles import ALL_ROLES, DATA_ENTRY, DISPATCHER, PLANNER
 
 from .models import User
 from .test_migrations import historical_schema
+
+
+def legacy_admin(test):
+    # Schema 0001 predates the session table. Only exercise historical email behavior here.
+    middleware = [m for m in settings.MIDDLEWARE if m != "accounts.session_http.AuthorityMiddleware"]
+    @override_settings(MIDDLEWARE=middleware)
+    @historical_schema
+    def run(self):
+        authority = SimpleNamespace(user_id=self.admin.pk, generation=uuid4(), authenticated_at=timezone.now())
+        with patch("accounts.admin_site._replace_locked_authority", return_value=authority):
+            test(self)
+    run.legacy = True
+    return run
 
 
 class AccountAdminTests(TestCase):
@@ -31,7 +50,10 @@ class AccountAdminTests(TestCase):
         ))
 
     def setUp(self):
-        self.client.force_login(self.admin)
+        if getattr(getattr(self, self._testMethodName), "legacy", False):
+            self.client.force_login(self.admin)
+        else:
+            force_session(self.client, self.admin)
         self.list_url = reverse("admin:accounts_user_changelist")
         self.add_url = reverse("admin:accounts_user_add")
         pk = self.employee.pk
@@ -81,7 +103,7 @@ class AccountAdminTests(TestCase):
             self.client.logout()
             if user:
                 user.user_permissions.set(grants)
-                self.client.force_login(user)
+                force_session(self.client, user)
             for url in (self.list_url, self.add_url, self.edit_url, history,
                         self.password_url, self.delete_url):
                 with self.subTest(url=url, status=status):
@@ -158,7 +180,7 @@ class AccountAdminTests(TestCase):
         self.employee.save()
         self.assert_inactive_address_reserved("demo-aziz-new@example.test")
 
-    @historical_schema
+    @legacy_admin
     def test_inactive_legacy_address_reserved(self):
         stored = "\tDEMO-AZIZ-new@Example.Test "
         User.objects.filter(pk=self.employee.pk).update(is_active=False, email=stored)
@@ -207,7 +229,7 @@ class AccountAdminTests(TestCase):
     def test_admin_login_and_self_edit(self):
         self.assert_admin_login_and_self_edit()
 
-    @historical_schema
+    @legacy_admin
     def test_legacy_admin_login_and_empty_email_correction(self):
         User.objects.filter(pk=self.admin.pk).update(email="")
         self.admin.refresh_from_db()
@@ -375,7 +397,7 @@ class AccountAdminTests(TestCase):
         self.employee.user_permissions.set(Permission.objects.filter(
             content_type__app_label="auth", content_type__model="group",
         ))
-        self.client.force_login(self.employee)
+        force_session(self.client, self.employee)
         response = self.client.post(f"/admin/auth/group/{group.pk}/change/", {
             "name": "DEMO-AZIZ-forged", "permissions": [self.permissions[0].pk],
         })
@@ -422,7 +444,12 @@ class AccountAdminTests(TestCase):
         self.employee.save()
         self.employee.groups.add(self.roles[PLANNER])
         credentials = {"username": self.employee.username, "password": self.secret}
-        self.assertTrue(client.login(**credentials))
+        def sign_in():
+            response = client.post("/api/v1/auth/login/", {
+                "email": self.employee.email, "password": self.secret,
+            }, content_type="application/json")
+            self.assertEqual(response.status_code, 200)
+        sign_in()
         operations = "/api/v1/operations/"
         me = "/api/v1/me/"
         self.assertEqual(self.client.get(me).json()["roles"], [])
@@ -447,6 +474,7 @@ class AccountAdminTests(TestCase):
         self.assertEqual(client.get(me).status_code, 403)
         self.assertFalse(Client().login(**credentials))
         self.edit(PLANNER)
-        # The original session survives deactivation with the current backend.
+        self.assertEqual(client.get(operations).status_code, 403)
+        sign_in()
         self.assertEqual(client.get(operations).status_code, 200)
         self.assertTrue(Client().login(**credentials))

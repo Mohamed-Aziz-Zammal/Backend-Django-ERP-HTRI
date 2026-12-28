@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
 from uuid import UUID, uuid4
 
+from django.contrib.auth.password_validation import validate_password
 from django.db import connection, transaction
 from django.db.models import DateTimeField, Func
 from django.http import HttpRequest
@@ -269,3 +270,14 @@ def revoke_all_user_sessions(*, user_id: int) -> bool:
             return False
         state = _lock_state(user_id)
         return state is not None and state.delete()[0] > 0
+
+
+@sensitive_variables()
+@transaction.atomic
+def change_account_password(*, user_id: int, password: str) -> None:
+    """Trusted internal caller must authorize the reset before calling this service."""
+    user = User.objects.select_for_update().get(pk=user_id)
+    validate_password(password, user)
+    user.set_password(password)
+    user.save(update_fields=["password"])
+    AccountSessionState.objects.filter(user_id=user_id).delete()

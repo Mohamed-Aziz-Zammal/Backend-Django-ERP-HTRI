@@ -105,7 +105,16 @@ list and an unpaginated detail at `<resource>/{id}/`. One listed group suffices.
 - PageNumberPagination uses 25 items per page (e.g. `?page=2`) (config/settings.py).
 - core.exceptions.custom_exception_handler converts Django ValidationError
   to DRF HTTP 400, preserving field messages and mapping `__all__` and general
-  errors to non_field_errors. Other exceptions follow DRF defaults.
+  errors to non_field_errors. Preserve the session, CSRF and permission
+  error codes documented in PROJECT_REFERENCE.md §6.9.
+
+### Authentication
+
+- Keep the shared session authority for the API and Admin. Use
+  accounts.testing.force_session for authorized test fixtures.
+- Use the documented password reset service for internal changes.
+- Keep the default test database intact. Run tests on a fresh,
+  uniquely named PostgreSQL test database.
 
 ### Implemented POST /api/v1/operations/
 
@@ -154,7 +163,9 @@ Never claim a test passed without running it.
  
 Environment: Windows CMD with venv.
  
-Work on one small task at a time, then stop.
+Read docs/CURRENT_STATE.md for progress. Keep it concise and update
+docs/PROJECT_REFERENCE.md with completed behavior and verified results.
+Inspect the relevant code and report changes, tests and risks concisely.
  
 Before implementation:
  
@@ -162,7 +173,9 @@ Before implementation:
 2. Explain the current architecture.
 3. Identify affected modules.
 4. Propose an implementation plan.
-5. Wait for approval before changing any file.
+5. For planning-only requests, wait for implementation approval.
+   When implementation is already authorized, proceed within scope.
+   Leave commits and pushes to the owner in VS Code.
  
 After implementation:
  
@@ -182,4 +195,3 @@ If they disagree, report the difference.
  
 Do not invent models, fields, relationships,
 business rules or existing functionality.
- 

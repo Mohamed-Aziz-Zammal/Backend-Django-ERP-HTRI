@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
@@ -62,7 +63,7 @@ class FleetMonitoringTests(TestCase):
         )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
 
     def get(self, url, **params):
         response = self.client.get(url, params)
@@ -245,7 +246,7 @@ class FleetMonitoringTests(TestCase):
                     self.payment(truck, date(2020, 1, 1))
             for url in (*self.details, self.attention):
                 with self.subTest(url=url, rows=size):
-                    with self.assertNumQueries(5):
+                    with self.assertNumQueries(6):  # Includes one session authority lookup.
                         data = self.get(url)
                     self.assertEqual(len(data["results"]), size)
 
@@ -254,6 +255,6 @@ class FleetMonitoringTests(TestCase):
         for day in range(2, 12):
             self.refill(self.truck, day, 1000 + day)
             if day in (2, 11):
-                with self.assertNumQueries(4):
+                with self.assertNumQueries(5):
                     report = self.get(self.report, vehicle_id=self.truck.pk)
                 self.assertEqual(len(report["vehicles"][0]["cycles"]), day - 1)

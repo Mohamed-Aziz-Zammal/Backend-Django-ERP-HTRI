@@ -1,3 +1,4 @@
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
@@ -22,7 +23,7 @@ class CurrentUserApiTests(TestCase):
         )
         for role in roles:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
         return user
 
     def assert_profile(self, user, roles, superuser=False):

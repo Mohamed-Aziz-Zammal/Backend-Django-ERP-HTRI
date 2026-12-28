@@ -1,3 +1,4 @@
+from accounts.testing import force_session
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
@@ -32,7 +33,7 @@ class FleetReadApiTests(TestCase):
         )
         if role:
             user.groups.add(Group.objects.get_or_create(name=role)[0])
-        self.client.force_login(user)
+        force_session(self.client, user)
 
     def assert_access(self, status):
         for name, obj in self.resources.items():
@@ -127,7 +128,7 @@ class FleetReadApiTests(TestCase):
                 with self.subTest(resource=name, rows=size):
                     url = reverse(f"{name}-list")
                     # Session, user, role check, pagination count and page rows.
-                    with self.assertNumQueries(5):
+                    with self.assertNumQueries(6):  # Includes one session authority lookup.
                         response = self.client.get(url)
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(len(response.json()["results"]), size)
