@@ -1,4 +1,6 @@
+import uuid
 
+from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
@@ -93,3 +95,25 @@ class User(AbstractUser):
             force_insert=force_insert, force_update=force_update,
             using=using, update_fields=update_fields,
         )
+
+
+class AccountSessionState(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE,
+        related_name="session_state", verbose_name="Utilisateur",
+    )
+    generation = models.UUIDField("Génération", default=uuid.uuid4)
+    authenticated_at = models.DateTimeField("Date d’authentification")
+    last_activity_at = models.DateTimeField("Dernière activité")
+
+    class Meta:
+        db_table = "accounts_account_session_state"
+        verbose_name = "État de session"
+        verbose_name_plural = "États de session"
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(
+                name="accounts_session_activity_order_ck",
+                condition=models.Q(last_activity_at__gte=models.F("authenticated_at")),
+            ),
+        ]
