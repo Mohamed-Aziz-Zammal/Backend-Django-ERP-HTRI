@@ -5,6 +5,13 @@ from .models import TransportOperation
 
 @admin.register(TransportOperation)
 class TransportOperationAdmin(admin.ModelAdmin):
+    def get_readonly_fields(self, request, obj=None):
+        return ("booking_container", "container") if obj else ()
+
+    def has_delete_permission(self, request, obj=None):
+        # Deleting a BT would silently reopen corrections on its dossier.
+        return False
+
     list_display = (
         "bt_number",
         "planned_start_at",

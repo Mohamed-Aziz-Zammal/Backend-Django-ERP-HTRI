@@ -56,7 +56,7 @@ class EntryViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if self.action in ("update", "destroy"):
+        if self.action in ("update", "destroy", "corrections"):
             return queryset.select_for_update(of=("self",))
         return queryset
 

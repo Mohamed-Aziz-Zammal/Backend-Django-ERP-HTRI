@@ -101,6 +101,10 @@ class LogisticsReadApiTests(TestCase):
         expected = {
             "dossier": {
                 "id": dossier.pk,
+                "booking": booking.pk,
+                "booking_reference": booking.booking_reference,
+                "booking_created_at": timezone.localtime(booking.created_at).isoformat(),
+                "is_locked": False,
                 "dossier_reference": dossier.dossier_reference,
                 "customer": dossier.customer_id,
                 "customer_name": dossier.customer.name,
@@ -108,6 +112,8 @@ class LogisticsReadApiTests(TestCase):
             },
             "booking": {
                 "id": booking.pk,
+                "dossier_created_at": timezone.localtime(dossier.created_at).isoformat(),
+                "is_locked": False,
                 "booking_reference": booking.booking_reference,
                 "dossier": dossier.pk,
                 "dossier_reference": dossier.dossier_reference,

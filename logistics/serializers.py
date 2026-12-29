@@ -7,16 +7,33 @@ from customers.serializers import CustomerInput
 from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier
 
 
-class DossierSerializer(serializers.ModelSerializer):
+class LockSerializer(serializers.ModelSerializer):
+    is_locked = serializers.SerializerMethodField()
+
+    def get_is_locked(self, obj):
+        if hasattr(obj, "is_locked"):
+            return obj.is_locked
+        from operations.models import TransportOperation
+
+        booking = obj if isinstance(obj, Booking) else getattr(obj, "booking", None)
+        return bool(booking and TransportOperation.objects.filter(booking_container__booking=booking).exists())
+
+
+class DossierSerializer(LockSerializer):
+    booking = serializers.IntegerField(source="booking.pk", read_only=True, allow_null=True)
+    booking_reference = serializers.CharField(source="booking.booking_reference", read_only=True, allow_null=True)
+    booking_created_at = serializers.DateTimeField(source="booking.created_at", read_only=True, allow_null=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True)
 
     class Meta:
         model = Dossier
-        fields = ["id", "dossier_reference", "customer", "customer_name", "created_at"]
+        fields = ["id", "dossier_reference", "customer", "customer_name", "created_at",
+                  "booking", "booking_reference", "booking_created_at", "is_locked"]
         read_only_fields = fields
 
 
-class BookingSerializer(serializers.ModelSerializer):
+class BookingSerializer(LockSerializer):
+    dossier_created_at = serializers.DateTimeField(source="dossier.created_at", read_only=True)
     dossier_reference = serializers.CharField(source="dossier.dossier_reference", read_only=True)
     customer = serializers.IntegerField(source="dossier.customer_id", read_only=True)
     customer_name = serializers.CharField(source="dossier.customer.name", read_only=True)
@@ -25,7 +42,7 @@ class BookingSerializer(serializers.ModelSerializer):
         model = Booking
         fields = [
             "id", "booking_reference", "dossier", "dossier_reference",
-            "customer", "customer_name", "created_at",
+            "customer", "customer_name", "created_at", "dossier_created_at", "is_locked",
         ]
         read_only_fields = fields
 
@@ -79,6 +96,18 @@ class ContainerMovementSerializer(serializers.ModelSerializer):
             "moved_at", "created_by", "created_by_username", "notes",
         ]
         read_only_fields = fields
+
+
+class SealInput(EntryInput):
+    id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    seal_number = serializers.CharField(max_length=100, allow_blank=True)
+
+
+class CorrectionInput(EntryInput):
+    dossier_reference = serializers.CharField(max_length=100)
+    booking_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, allow_null=True)
+    booking_reference = serializers.CharField(max_length=100, required=False)
+    seals = SealInput(many=True)
 
 
 class DossierInput(EntryInput):

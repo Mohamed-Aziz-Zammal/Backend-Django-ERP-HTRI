@@ -81,11 +81,82 @@ def change_container_status(
     return movement
 
 
+def check_operations(links, *, container_id=None):
+    from operations.models import TransportOperation
+
+    operations = TransportOperation.objects
+    if operations.filter(booking_container_id__in=links).exists() or (
+        container_id and operations.filter(container_id=container_id).exists()
+    ):
+        raise ValidationError("Modification impossible. Un bon de transport a déjà été créé.")
+
+
+def lock_booking(booking_id):
+    # Serialize membership changes, then synchronize with create_operation.
+    if not Booking.objects.select_for_update().filter(pk=booking_id).exists():
+        raise ValidationError("Booking introuvable. Actualisez la fiche.")
+    links = {row.pk: row for row in BookingContainer.objects.select_for_update()
+             .filter(booking_id=booking_id).order_by("pk")}
+    check_operations(links)
+    return links
+
+
+def save_dossier(instance, values):
+    if instance.pk:
+        if instance.customer_id != values["customer"].pk:
+            raise ValidationError("Le client du dossier ne peut pas être remplacé.")
+        booking = Booking.objects.filter(dossier=instance).first()
+        if booking:
+            lock_booking(booking.pk)
+    return save_entry(instance, values)
+
+
+def save_booking(instance, values):
+    if instance.pk:
+        if instance.dossier_id != values["dossier"].pk:
+            raise ValidationError("Le dossier du booking ne peut pas être remplacé.")
+        lock_booking(instance.pk)
+    return save_entry(instance, values)
+
+
+def save_container(instance, values):
+    if instance.pk:
+        bookings = BookingContainer.objects.filter(container=instance).values("booking_id")
+        links = list(BookingContainer.objects.select_for_update().filter(
+            booking_id__in=bookings
+        ).order_by("pk").values_list("pk", flat=True))
+        check_operations(links, container_id=instance.pk)
+    return save_entry(instance, values)
+
+
+def correct_dossier(dossier, *, dossier_reference, booking_id, booking_reference=None, seals):
+    """Caller holds the dossier row lock throughout the entry transaction."""
+    booking = Booking.objects.select_for_update().filter(dossier=dossier).first()
+    if (booking.pk if booking else None) != booking_id:
+        raise ValidationError("Le booking a changé. Actualisez la fiche.")
+    if bool(booking) != bool(booking_reference):
+        raise ValidationError("Vérifiez la référence du booking.")
+    links = lock_booking(booking.pk) if booking else {}
+    save_entry(dossier, {"dossier_reference": dossier_reference})
+    if booking:
+        save_entry(booking, {"booking_reference": booking_reference})
+    for seal in seals:
+        link = links.pop(seal["id"], None)
+        if not link:
+            raise ValidationError("Conteneur inconnu ou répété. Actualisez la fiche.")
+        save_entry(link, {"seal_number": seal["seal_number"]})
+
+
 def save_assignment(instance, values):
     if instance.pk and (
         instance.booking_id != values["booking"].pk or instance.container_id != values["container"].pk
     ):
         raise ValidationError("La réaffectation d’un conteneur n’est pas autorisée.")
+    links = lock_booking(values["booking"].pk)
+    if instance.pk:
+        if instance.pk not in links:
+            raise ValidationError("Cette affectation n’existe plus.")
+        instance = links[instance.pk]
     return save_entry(instance, values)
 
 
@@ -103,7 +174,7 @@ def create_complete_dossier(
         for index, line in enumerate(containers):
             try:
                 container = line.get("container_id") or save_entry(Container(), line["container"])
-                links.append(save_assignment(BookingContainer(), {
+                links.append(save_entry(BookingContainer(), {
                     "booking": booking, "container": container, "seal_number": line["seal_number"],
                 }))
             except ValidationError as exc:

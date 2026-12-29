@@ -1,6 +1,6 @@
 
 from django.contrib import admin, messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 
 from .models import (
     Dossier,
@@ -9,11 +9,40 @@ from .models import (
     ContainerMovement,
     BookingContainer,
 )
-from .services import change_container_status
+from .services import (
+    change_container_status, lock_booking, save_assignment, save_booking, save_container, save_dossier,
+)
+
+
+class EntryAdmin(admin.ModelAdmin):
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser and super().has_delete_permission(request, obj)
+
+    def save_model(self, request, obj, form, change):
+        # Admin already wraps the form in an atomic transaction. Reload the
+        # original relationships before applying the same guards as the API.
+        model = type(obj)
+        fields, persist = {
+            Dossier: (("customer", "dossier_reference"), save_dossier),
+            Booking: (("dossier", "booking_reference"), save_booking),
+            Container: (("container_number", "container_type"), save_container),
+            BookingContainer: (("booking", "container", "seal_number"), save_assignment),
+        }[model]
+        try:
+            if not change:
+                if model is BookingContainer:
+                    lock_booking(obj.booking_id)
+                return super().save_model(request, obj, form, change)
+            if model is BookingContainer:
+                lock_booking(obj.booking_id)
+            original = model.objects.select_for_update(no_key=True).get(pk=obj.pk)
+            persist(original, {key: getattr(obj, key) for key in fields})
+        except (ValidationError, model.DoesNotExist) as exc:
+            raise PermissionDenied("Modification impossible.") from exc
 
 
 @admin.register(Dossier)
-class DossierAdmin(admin.ModelAdmin):
+class DossierAdmin(EntryAdmin):
     list_display = (
         "dossier_reference",
         "customer",
@@ -26,7 +55,7 @@ class DossierAdmin(admin.ModelAdmin):
 
 
 @admin.register(Booking)
-class BookingAdmin(admin.ModelAdmin):
+class BookingAdmin(EntryAdmin):
     list_display = (
         "booking_reference",
         "dossier",
@@ -56,7 +85,7 @@ class ContainerMovementInline(admin.TabularInline):
 
 
 @admin.register(Container)
-class ContainerAdmin(admin.ModelAdmin):
+class ContainerAdmin(EntryAdmin):
     list_display = (
         "container_number",
         "container_type",
@@ -195,7 +224,16 @@ class ContainerMovementAdmin(admin.ModelAdmin):
 
 
 @admin.register(BookingContainer)
-class BookingContainerAdmin(admin.ModelAdmin):
+class BookingContainerAdmin(EntryAdmin):
+    actions = None
+
+    def delete_model(self, request, obj):
+        try:
+            lock_booking(obj.booking_id)
+        except ValidationError as exc:
+            raise PermissionDenied("Suppression impossible.") from exc
+        super().delete_model(request, obj)
+
     list_display = (
         "booking",
         "container",
