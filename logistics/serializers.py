@@ -48,6 +48,10 @@ class BookingSerializer(LockSerializer):
 
 
 class BookingContainerSerializer(serializers.ModelSerializer):
+    dossier = serializers.IntegerField(source="booking.dossier_id", read_only=True)
+    dossier_reference = serializers.CharField(source="booking.dossier.dossier_reference", read_only=True)
+    customer = serializers.IntegerField(source="booking.dossier.customer_id", read_only=True)
+    customer_name = serializers.CharField(source="booking.dossier.customer.name", read_only=True)
     booking_reference = serializers.CharField(source="booking.booking_reference", read_only=True)
     container_number = serializers.CharField(source="container.container_number", read_only=True)
     container_type = serializers.CharField(source="container.container_type", read_only=True)
@@ -61,19 +65,26 @@ class BookingContainerSerializer(serializers.ModelSerializer):
         fields = [
             "id", "booking", "booking_reference", "container", "container_number",
             "container_type", "container_status", "container_status_label",
-            "seal_number", "assigned_at",
+            "seal_number", "assigned_at", "dossier", "dossier_reference", "customer", "customer_name",
         ]
         read_only_fields = fields
 
 
 class ContainerSerializer(serializers.ModelSerializer):
+    booking_count = serializers.SerializerMethodField()
+
+    def get_booking_count(self, obj):
+        if hasattr(obj, "booking_count"):
+            return obj.booking_count
+        return obj.booking_history.count()
+
     status_label = serializers.CharField(source="get_status_display", read_only=True)
 
     class Meta:
         model = Container
         fields = [
             "id", "container_number", "container_type", "status", "status_label",
-            "status_updated_at", "created_at",
+            "status_updated_at", "created_at", "booking_count",
         ]
         read_only_fields = fields
 

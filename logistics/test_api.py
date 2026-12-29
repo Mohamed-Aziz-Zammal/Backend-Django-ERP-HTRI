@@ -123,6 +123,10 @@ class LogisticsReadApiTests(TestCase):
             },
             "booking-container": {
                 "id": link.pk,
+                "dossier": dossier.pk,
+                "dossier_reference": dossier.dossier_reference,
+                "customer": dossier.customer_id,
+                "customer_name": dossier.customer.name,
                 "booking": booking.pk,
                 "booking_reference": booking.booking_reference,
                 "container": container.pk,
@@ -135,6 +139,7 @@ class LogisticsReadApiTests(TestCase):
             },
             "container": {
                 "id": container.pk,
+                "booking_count": 1,
                 "container_number": container.container_number,
                 "container_type": container.container_type,
                 "status": "OUT_FOR_LOADING",

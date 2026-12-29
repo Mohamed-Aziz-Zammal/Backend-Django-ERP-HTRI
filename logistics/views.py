@@ -1,4 +1,5 @@
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Value
+from django.db.models.functions import Replace
 from rest_framework.exceptions import ValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -31,6 +32,13 @@ from .serializers import (
 )
 
 
+def search_term(request):
+    term = request.query_params.get("search", "").strip()
+    if len(term) > 254 or "\x00" in term:
+        raise ValidationError({"search": "Recherche invalide (254 caractères maximum)."})
+    return term
+
+
 class ReferenceViewSet(EntryViewSet):
     def get_queryset(self):
         rows = super().get_queryset()
@@ -41,11 +49,9 @@ class ReferenceViewSet(EntryViewSet):
         rows = rows.annotate(is_locked=Exists(TransportOperation.objects.filter(**{key: OuterRef("pk")})))
         if self.action != "list":
             return rows
-        term = self.request.query_params.get("search", "").strip()
+        term = search_term(self.request)
         if not term:
             return rows
-        if len(term) > 254 or "\x00" in term:
-            raise ValidationError({"search": "Recherche invalide (254 caractères maximum)."})
         parent = "" if dossier else "dossier__"
         child = "booking__" if dossier else ""
         fields = [
@@ -105,7 +111,7 @@ class BookingContainerViewSet(EntryViewSet):
     serializer_class = BookingContainerSerializer
     permission_classes = [CanReadLogistics]
     queryset = BookingContainer.objects.select_related(
-        "booking", "container"
+        "booking__dossier__customer", "container"
     ).order_by("-assigned_at", "-id")
 
     def get_queryset(self):
@@ -114,11 +120,14 @@ class BookingContainerViewSet(EntryViewSet):
             # again. Grabbing one link first could deadlock a container edit.
             return self.queryset.all()
         rows = super().get_queryset()
-        value = self.request.query_params.get("booking")
-        if self.action == "list" and value is not None:
-            if not value.isdecimal() or len(value) > 19 or not 0 < int(value) < 2**63:
-                raise ValidationError({"booking": "Identifiant de booking invalide."})
-            rows = rows.filter(booking_id=int(value))
+        if self.action == "list":
+            for field in ("booking", "container"):
+                value = self.request.query_params.get(field)
+                if value is None:
+                    continue
+                if not value.isdecimal() or len(value) > 19 or not 0 < int(value) < 2**63:
+                    raise ValidationError({field: "Identifiant invalide."})
+                rows = rows.filter(**{field + "_id": int(value)})
         return rows
 
     def perform_destroy(self, instance):
@@ -134,7 +143,30 @@ class ContainerViewSet(EntryViewSet):
     def get_queryset(self):
         if self.action == "update":
             return self.queryset.select_for_update(no_key=True)
-        return super().get_queryset()
+        rows = super().get_queryset()
+        if self.action not in ("list", "retrieve"):
+            return rows
+        rows = rows.annotate(booking_count=Count("booking_history"))
+        term = search_term(self.request) if self.action == "list" else ""
+        if not term:
+            return rows
+
+        # Keep the count independent of the matching assignment(s).
+        match = (Q(booking__booking_reference__icontains=term)
+                 | Q(booking__dossier__dossier_reference__icontains=term)
+                 | Q(booking__dossier__customer__name__icontains=term)
+                 | Q(seal_number__icontains=term))
+        if CanReadCustomers().has_permission(self.request, self):
+            match |= Q(booking__dossier__customer__code__icontains=term)
+        links = BookingContainer.objects.filter(match, container_id=OuterRef("pk"))
+        number = term.replace(" ", "").replace("-", "")
+        number_match = Q(container_number__icontains=term)
+        if number:
+            rows = rows.alias(compact_number=Replace(
+                Replace("container_number", Value(" "), Value("")), Value("-"), Value("")
+            ))
+            number_match |= Q(compact_number__icontains=number)
+        return rows.filter(number_match | Exists(links))
 
     input_class = ContainerInput
     serializer_class = ContainerSerializer
