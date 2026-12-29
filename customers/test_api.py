@@ -73,11 +73,12 @@ class CustomerReadApiTests(TestCase):
             "created_at": timezone.localtime(customer.created_at).isoformat(),
         })
 
-    def test_post_is_not_allowed(self):
+    def test_post_returns_created_record(self):
         self.login(DATA_ENTRY)
         response = self.client.post(self.list_url, {"name": "DEMO-AZIZ-New"})
-        self.assertEqual(response.status_code, 405)
-        self.assertEqual(Customer.objects.count(), 1)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['name'], 'DEMO-AZIZ-New')
+        self.assertEqual(Customer.objects.count(), 2)
 
     def test_list_ordered_by_name_then_id(self):
         self.login(DATA_ENTRY)

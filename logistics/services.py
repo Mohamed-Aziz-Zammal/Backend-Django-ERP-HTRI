@@ -3,7 +3,10 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Container, ContainerMovement
+from core.entry_services import entry_transaction, save_entry
+from customers.models import Customer
+
+from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier
 
 
 STATUS_ORDER = [
@@ -76,3 +79,33 @@ def change_container_status(
     )
 
     return movement
+
+
+def save_assignment(instance, values):
+    if instance.pk and (
+        instance.booking_id != values["booking"].pk or instance.container_id != values["container"].pk
+    ):
+        raise ValidationError("La réaffectation d’un conteneur n’est pas autorisée.")
+    return save_entry(instance, values)
+
+
+def create_complete_dossier(
+    *, dossier_reference, booking_reference, containers, customer_id=None, customer=None,
+):
+    """Existing IDs have been resolved to model instances by the input serializer."""
+    if not containers:
+        raise ValidationError({"containers": "Ajoutez au moins un conteneur."})
+    with entry_transaction():
+        client = customer_id or save_entry(Customer(), customer)
+        dossier = save_entry(Dossier(), {"customer": client, "dossier_reference": dossier_reference})
+        booking = save_entry(Booking(), {"dossier": dossier, "booking_reference": booking_reference})
+        links = []
+        for index, line in enumerate(containers):
+            try:
+                container = line.get("container_id") or save_entry(Container(), line["container"])
+                links.append(save_assignment(BookingContainer(), {
+                    "booking": booking, "container": container, "seal_number": line["seal_number"],
+                }))
+            except ValidationError as exc:
+                raise ValidationError({f"containers.{index}": exc.messages}) from exc
+    return client, dossier, booking, links

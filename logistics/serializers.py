@@ -1,5 +1,9 @@
 from rest_framework import serializers
 
+from core.entry_api import EntryInput
+from customers.models import Customer
+from customers.serializers import CustomerInput
+
 from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier
 
 
@@ -75,3 +79,48 @@ class ContainerMovementSerializer(serializers.ModelSerializer):
             "moved_at", "created_by", "created_by_username", "notes",
         ]
         read_only_fields = fields
+
+
+class DossierInput(EntryInput):
+    dossier_reference = serializers.CharField(max_length=100)
+    customer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
+
+
+class BookingInput(EntryInput):
+    booking_reference = serializers.CharField(max_length=100)
+    dossier = serializers.PrimaryKeyRelatedField(queryset=Dossier.objects.all())
+
+
+class ContainerInput(EntryInput):
+    container_number = serializers.CharField(max_length=20)
+    container_type = serializers.CharField(max_length=30, allow_blank=True, default="")
+
+
+class BookingContainerInput(EntryInput):
+    booking = serializers.PrimaryKeyRelatedField(queryset=Booking.objects.all())
+    container = serializers.PrimaryKeyRelatedField(queryset=Container.objects.all())
+    seal_number = serializers.CharField(max_length=100, allow_blank=True, default="")
+
+
+class ContainerLineInput(EntryInput):
+    container_id = serializers.PrimaryKeyRelatedField(queryset=Container.objects.all(), required=False)
+    container = ContainerInput(required=False)
+    seal_number = serializers.CharField(max_length=100, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        if ("container_id" in attrs) == ("container" in attrs):
+            raise serializers.ValidationError("Choisissez un conteneur existant ou indiquez un nouveau conteneur.")
+        return attrs
+
+
+class CompleteDossierInput(EntryInput):
+    customer_id = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all(), required=False)
+    customer = CustomerInput(required=False)
+    dossier_reference = serializers.CharField(max_length=100)
+    booking_reference = serializers.CharField(max_length=100)
+    containers = ContainerLineInput(many=True, allow_empty=False)
+
+    def validate(self, attrs):
+        if ("customer_id" in attrs) == ("customer" in attrs):
+            raise serializers.ValidationError("Choisissez un client existant ou indiquez un nouveau client.")
+        return attrs

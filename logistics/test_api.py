@@ -165,13 +165,13 @@ class LogisticsReadApiTests(TestCase):
         self.assertIsNone(data["created_by"])
         self.assertIsNone(data["created_by_username"])
 
-    def test_post_is_rejected_without_changes(self):
+    def test_status_input_is_rejected_without_changes(self):
         self.login(DATA_ENTRY)
         container = self.records["container"]
         for name in self.records:
             with self.subTest(resource=name):
                 response = self.client.post(reverse(f"{name}-list"), {"status": "LOADED"})
-                self.assertEqual(response.status_code, 405)
+                self.assertEqual(response.status_code, 405 if name == "container-movement" else 400)
         for record in self.records.values():
             self.assertEqual(type(record).objects.count(), 1)
         container.refresh_from_db()
