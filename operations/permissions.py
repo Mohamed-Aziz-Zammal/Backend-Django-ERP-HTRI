@@ -16,3 +16,7 @@ class CanCreateOperations(HasAnyRole):
 
 class CanReceiveLoads(HasAnyRole):
     allowed_roles = (DISPATCHER,)
+
+
+class CanManagePark(HasAnyRole):
+    allowed_roles = (PLANNER, DISPATCHER)

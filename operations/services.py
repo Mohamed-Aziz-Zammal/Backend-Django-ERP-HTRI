@@ -53,6 +53,9 @@ def _apply_container_rule(operation, event, changed_by):
     Returns (status_before, status_after), or (None, None) when the
     operation does not change the container for this event.
     """
+    # Detailed dispatch records collection separately from the driver's departure.
+    if operation.customer_requested_at and hasattr(operation, "dispatch_item"):
+        return None, None
     rule = CONTAINER_STATUS_RULES.get(
         (operation.flow, operation.operation_type), {}
     ).get(event)
@@ -127,10 +130,14 @@ def create_operation(
                 }) from exc
 
             if dispatch_item is not None:
-                if not DispatchItem.objects.filter(
-                    pk=dispatch_item.pk, booking_container=booking_container, operation=None,
-                    approved_at__isnull=False, load__sent_at=None,
-                ).exists():
+                valid = DispatchItem.objects.filter(pk=dispatch_item.pk, booking_container=booking_container,
+                                                    approved_at__isnull=False)
+                if operation_type == "TRANSFER":
+                    valid = valid.filter(load__sent_at__isnull=False, stage="PARKED", park_operation=None,
+                                         operation__status="COMPLETED", operation__flow=flow)
+                else:
+                    valid = valid.filter(load__sent_at=None, operation=None)
+                if not valid.exists():
                     raise ValidationError("Validation de transport invalide.")
             elif DispatchItem.objects.filter(booking_container=booking_container).exists():
                 raise ValidationError("Ce conteneur est déjà pris en charge par la planification.")
@@ -235,6 +242,7 @@ def assign_resources(
     vehicle,
     driver,
     planned_end_at,
+    planned_start_at=None,
     trailer=None,
     changed_by=None,
     notes="",
@@ -257,6 +265,9 @@ def assign_resources(
             "Seule une opération planifiée peut être affectée."
         )
 
+    if planned_start_at is not None:
+        for trip in trips:
+            trip.planned_start_at = planned_start_at
     if any(planned_end_at <= trip.planned_start_at for trip in trips):
         raise ValidationError(
             "La date de fin prévue doit être postérieure "
@@ -320,6 +331,7 @@ def _save_assignment(operation, vehicle, driver, trailer, planned_end_at, change
             "vehicle",
             "driver",
             "trailer",
+            "planned_start_at",
             "planned_end_at",
             "status",
             "updated_at",

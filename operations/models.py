@@ -24,6 +24,12 @@ class DispatchLoad(models.Model):
 
 
 class DispatchItem(models.Model):
+    stage = models.CharField(max_length=24, blank=True, default="")
+    route_override = models.CharField(max_length=6, choices=DispatchLoad.Route.choices, blank=True)
+    parked_at = models.DateTimeField(null=True, blank=True)
+    park_operation = models.OneToOneField(
+        "TransportOperation", related_name="park_item", on_delete=models.PROTECT, null=True, blank=True
+    )
     load = models.ForeignKey(DispatchLoad, related_name="items", on_delete=models.CASCADE)
     booking_container = models.OneToOneField(
         "logistics.BookingContainer", related_name="dispatch_item", on_delete=models.PROTECT
@@ -33,6 +39,28 @@ class DispatchItem(models.Model):
     )
     approved_at = models.DateTimeField(null=True, blank=True)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+
+
+class DispatchEvent(models.Model):
+    item = models.ForeignKey(DispatchItem, on_delete=models.PROTECT, related_name="events")
+    operation = models.ForeignKey("TransportOperation", on_delete=models.PROTECT)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    description = models.CharField(max_length=255)
+
+
+class DriverBonus(models.Model):
+    operation = models.ForeignKey("TransportOperation", on_delete=models.PROTECT, related_name="bonuses")
+    driver = models.ForeignKey("fleet.Driver", on_delete=models.PROTECT)
+    date = models.DateField()
+    reason = models.CharField(max_length=200)
+    amount = models.DecimalField(max_digits=12, decimal_places=3)
+    request_id = models.UUIDField(unique=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="positive_driver_bonus")]
 
 
 class TransportOperation(models.Model):

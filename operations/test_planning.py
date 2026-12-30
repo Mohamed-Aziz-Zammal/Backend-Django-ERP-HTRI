@@ -16,7 +16,7 @@ from .models import DispatchLoad, TransportOperation
 from .services import assign_resources, create_operation
 
 
-class PlanningTests(TestCase):
+class PlanningFixture:
     base = "/api/v1/planning/"
     inbox = "/api/v1/dispatch-inbox/"
 
@@ -57,6 +57,7 @@ class PlanningTests(TestCase):
     def approve(self, plan, index=0, expected=200):
         return self.post(f"{plan['id']}/approve/", {"item_id": plan["items"][index]["item_id"]}, expected)
 
+class PlanningTests(PlanningFixture, TestCase):
     def test_permissions(self):
         for role in (None, COORDINATOR, DATA_ENTRY, DISPATCHER):
             if role:

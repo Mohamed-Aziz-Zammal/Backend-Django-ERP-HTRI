@@ -23,7 +23,8 @@ def change_container_status(
     container_id,
     new_status,
     user=None,
-    notes=""
+    notes="",
+    dispatch_event=None,
 ):
     """
     Change a container status to an adjacent status.
@@ -56,7 +57,13 @@ def change_container_status(
             "Le conteneur possède déjà ce statut."
         )
 
-    if abs(new_index - current_index) != 1:
+    # Reusing a shipped container and returning an empty import are cycle boundaries.
+    cycle = (dispatch_event, container.status, new_status) in {
+        ("COLLECTED", "SHIPPED", "OUT_FOR_LOADING"),
+        ("FROM_PORT", "EMPTY_IN_STORAGE", "LOADED"),
+        ("RETURNED", "LOADED", "EMPTY_IN_STORAGE"),
+    }
+    if abs(new_index - current_index) != 1 and not cycle:
         raise ValidationError(
             "Transition non autorisée. "
             "Le changement doit se faire vers un statut adjacent."

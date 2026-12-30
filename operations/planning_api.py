@@ -1,4 +1,4 @@
-from django.db.models import F, Prefetch, Q
+from django.db.models import F, OuterRef, Prefetch, Q
 from django.db.models.functions import Coalesce
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
@@ -68,12 +68,15 @@ class LoadSerializer(serializers.ModelSerializer):
         return result
 
 
-def loads():
-    items = DispatchItem.objects.select_related(
+def load_items():
+    return DispatchItem.objects.select_related(
         "booking_container__booking__dossier__transport", "booking_container__booking__dossier__customer",
         "booking_container__container", "operation",
     ).order_by("pk")
-    return DispatchLoad.objects.prefetch_related(Prefetch("items", queryset=items))
+
+
+def loads():
+    return DispatchLoad.objects.prefetch_related(Prefetch("items", queryset=load_items()))
 
 
 class PlanningViewSet(viewsets.GenericViewSet):
@@ -128,7 +131,22 @@ class PlanningViewSet(viewsets.GenericViewSet):
 class DispatchInboxViewSet(viewsets.GenericViewSet):
     permission_classes = [CanReceiveLoads]
     serializer_class = LoadSerializer
-    queryset = loads().filter(sent_at__isnull=False, items__operation__status="PLANNED").distinct()
+    first = DispatchItem.objects.filter(load_id=OuterRef("load_id")).order_by("pk").values("pk")[:1]
+    queryset = load_items().select_related("load", "park_operation").filter(
+        Q(operation__status="PLANNED", pk=first) | Q(park_operation__status="PLANNED"),
+        load__sent_at__isnull=False,
+    ).prefetch_related(Prefetch("load__items", queryset=load_items())).order_by("load__priority", "load_id", "pk")
 
     def list(self, request):
-        return self.get_paginated_response(self.get_serializer(self.paginate_queryset(self.get_queryset()), many=True).data)
+        rows = []
+        for item in self.paginate_queryset(self.get_queryset()):
+            row = self.get_serializer(item.load).data
+            row["route"] = item.route_override or item.load.route
+            if item.park_operation_id:
+                # After unloading, each container can leave the park on its own BT.
+                trip = item.park_operation
+                line = describe(item.booking_container, trip.planned_start_at, trip.bt_number)
+                row["items"] = [{**line, "destination": trip.destination, "item_id": item.pk, "approved": True}]
+                row["park_exit"] = True
+            rows.append(row)
+        return self.get_paginated_response(rows)
