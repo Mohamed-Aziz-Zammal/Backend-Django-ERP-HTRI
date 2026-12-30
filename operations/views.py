@@ -1,3 +1,4 @@
+from django.db.models import Q
 from rest_framework import mixins, status, viewsets
 from rest_framework.response import Response
 
@@ -20,7 +21,7 @@ class TransportOperationViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelV
     def get_queryset(self):
         rows = super().get_queryset()
         if not CanCreateOperations().has_permission(self.request, self):
-            return rows.filter(customer_requested_at__isnull=True)
+            return rows.filter(Q(customer_requested_at__isnull=True) | Q(dispatch_item__load__sent_at__isnull=False))
         return rows
 
     def get_permissions(self):

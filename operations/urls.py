@@ -1,9 +1,12 @@
 from rest_framework.routers import SimpleRouter
 
 from .views import TransportOperationViewSet
+from .planning_api import DispatchInboxViewSet, PlanningViewSet
 from .coordination import ExportBookingViewSet, ExportPlanningViewSet
 
 router = SimpleRouter()
+router.register("planning", PlanningViewSet, basename="planning")
+router.register("dispatch-inbox", DispatchInboxViewSet, basename="dispatch-inbox")
 router.register("export-bookings", ExportBookingViewSet, basename="export-booking")
 router.register("export-planning", ExportPlanningViewSet, basename="export-planning")
 router.register("operations", TransportOperationViewSet, basename="operation")

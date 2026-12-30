@@ -7,6 +7,34 @@ from django.utils import timezone
 from logistics.models import Container
 
 
+class DispatchLoad(models.Model):
+    class Route(models.TextChoices):
+        DIRECT = "DIRECT", "Direct"
+        PARK = "PARK", "Via parc HTRI"
+
+    priority = models.PositiveIntegerField()
+    route = models.CharField(max_length=6, choices=Route.choices)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["priority", "pk"]
+        constraints = [
+            models.CheckConstraint(condition=Q(priority__gt=0), name="positive_dispatch_priority"),
+        ]
+
+
+class DispatchItem(models.Model):
+    load = models.ForeignKey(DispatchLoad, related_name="items", on_delete=models.CASCADE)
+    booking_container = models.OneToOneField(
+        "logistics.BookingContainer", related_name="dispatch_item", on_delete=models.PROTECT
+    )
+    operation = models.OneToOneField(
+        "TransportOperation", related_name="dispatch_item", on_delete=models.PROTECT, null=True, blank=True
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+
+
 class TransportOperation(models.Model):
 
     class OperationType(models.TextChoices):

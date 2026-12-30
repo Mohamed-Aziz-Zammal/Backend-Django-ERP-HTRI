@@ -12,3 +12,7 @@ class CanReadOperations(HasAnyRole):
 
 class CanCreateOperations(HasAnyRole):
     allowed_roles = (PLANNER,)
+
+
+class CanReceiveLoads(HasAnyRole):
+    allowed_roles = (DISPATCHER,)

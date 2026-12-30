@@ -11,10 +11,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from fleet.models import Driver, Trailer, Vehicle
-from logistics.models import BookingContainer, Container
+from logistics.models import BookingContainer, Container, DossierTransport
 from logistics.services import change_container_status
 
-from .models import OperationHistory, TransportOperation
+from .models import DispatchItem, OperationHistory, TransportOperation
 
 
 # Only these statuses reserve a vehicle, a driver and a trailer.
@@ -101,6 +101,7 @@ def create_operation(
     destination="",
     rotations=1,
     customer_requested_at=None,
+    dispatch_item=None,
 ):
     """Create a planned operation and its initial history as one transaction."""
     if not isinstance(booking_container, BookingContainer) or booking_container.pk is None:
@@ -125,6 +126,18 @@ def create_operation(
                     "booking_container": "Le conteneur de réservation sélectionné n'existe plus."
                 }) from exc
 
+            if dispatch_item is not None:
+                if not DispatchItem.objects.filter(
+                    pk=dispatch_item.pk, booking_container=booking_container, operation=None,
+                    approved_at__isnull=False, load__sent_at=None,
+                ).exists():
+                    raise ValidationError("Validation de transport invalide.")
+            elif DispatchItem.objects.filter(booking_container=booking_container).exists():
+                raise ValidationError("Ce conteneur est déjà pris en charge par la planification.")
+            elif DossierTransport.objects.filter(
+                dossier__booking__pk=booking_container.booking_id, flow="IMPORT"
+            ).exists() and not booking_container.transport_operations.exists():
+                raise ValidationError("Validez le premier trajet import dans le programme des voyages.")
             if customer_requested_at is None and TransportOperation.objects.filter(
                 booking_container=booking_container, customer_requested_at__isnull=False,
                 status=TransportOperation.Status.PLANNED,
@@ -231,20 +244,20 @@ def assign_resources(
     planned end, after checking that none of them is already reserved
     during the same period.
     """
-    operation = (
-        TransportOperation.objects
-        .select_for_update()
-        .get(pk=operation_id)
-    )
-
-    if operation.customer_requested_at is not None:
+    item = DispatchItem.objects.select_related("load").filter(operation_id=operation_id).first()
+    locked = TransportOperation.objects.select_for_update()
+    if item and item.load.sent_at:
+        trips = list(locked.filter(dispatch_item__load_id=item.load_id).order_by("pk"))
+    else:
+        trips = [locked.get(pk=operation_id)]
+    if (not item or not item.load.sent_at) and trips[0].customer_requested_at is not None:
         raise ValidationError("Ce rendez-vous export attend la validation du planificateur.")
-    if operation.status != TransportOperation.Status.PLANNED:
+    if any(trip.status != TransportOperation.Status.PLANNED for trip in trips):
         raise ValidationError(
             "Seule une opération planifiée peut être affectée."
         )
 
-    if planned_end_at <= operation.planned_start_at:
+    if any(planned_end_at <= trip.planned_start_at for trip in trips):
         raise ValidationError(
             "La date de fin prévue doit être postérieure "
             "à la date de début."
@@ -259,12 +272,12 @@ def assign_resources(
         Trailer.objects.select_for_update().get(pk=trailer.pk)
 
     conflicts = find_resource_conflicts(
-        start=operation.planned_start_at,
+        start=min(trip.planned_start_at for trip in trips),
         end=planned_end_at,
         vehicle=vehicle,
         driver=driver,
         trailer=trailer,
-        exclude_operation_id=operation.pk,
+        exclude_operation_id=operation_id,
     )
 
     messages = []
@@ -288,6 +301,12 @@ def assign_resources(
     if messages:
         raise ValidationError(messages)
 
+    for trip in trips:
+        _save_assignment(trip, vehicle, driver, trailer, planned_end_at, changed_by, notes)
+    return next(trip for trip in trips if trip.pk == operation_id)
+
+
+def _save_assignment(operation, vehicle, driver, trailer, planned_end_at, changed_by, notes):
     previous_status = operation.status
 
     operation.vehicle = vehicle

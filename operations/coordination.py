@@ -58,6 +58,8 @@ def save_appointments(booking_id, user, container_numbers, requested_at, origina
             if trip:
                 if trip.customer_requested_at == requested_at:
                     continue
+                if hasattr(trip, "dispatch_item"):
+                    raise ValidationError(f"{number} : voyage déjà pris en charge par la planification.")
                 if trip.status != "PLANNED" or trip.customer_requested_at != original_at:
                     raise ValidationError(f"{number} : rendez-vous déjà enregistré ou modifié. Actualisez la fiche.")
                 trip.customer_requested_at = trip.planned_start_at = requested_at
@@ -104,19 +106,20 @@ class ExportBookingSerializer(serializers.ModelSerializer):
 
 
 class TripSerializer(serializers.ModelSerializer):
+    in_planning = serializers.BooleanField(source="dispatch_item.pk", default=False)
     container_number = serializers.CharField(source="container.container_number")
     booking_reference = serializers.CharField(source="booking_container.booking.booking_reference")
     customer = serializers.CharField(source="booking_container.booking.dossier.customer.name")
 
     class Meta:
         model = TransportOperation
-        fields = ("id", "bt_number", "container_number", "customer_requested_at", "status",
+        fields = ("id", "bt_number", "container_number", "customer_requested_at", "status", "in_planning",
                   "booking_reference", "customer", "destination")
 
 
 def scheduled_trips():
     return TransportOperation.objects.filter(customer_requested_at__isnull=False).select_related(
-        "container", "booking_container__booking__dossier__customer"
+        "container", "booking_container__booking__dossier__customer", "dispatch_item"
     ).order_by("customer_requested_at", "pk")
 
 
@@ -155,7 +158,7 @@ class ExportBookingViewSet(viewsets.ReadOnlyModelViewSet):
 class ExportPlanningViewSet(viewsets.GenericViewSet):
     serializer_class = TripSerializer
     permission_classes = [CanCreateOperations]
-    queryset = scheduled_trips().filter(status="PLANNED")
+    queryset = scheduled_trips().filter(status="PLANNED", dispatch_item__isnull=True)
 
     def list(self, request):
         page = self.paginate_queryset(self.get_queryset())
