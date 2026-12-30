@@ -42,6 +42,52 @@ class EntryApiTests(TestCase):
             ],
         }
 
+    def transport(self):
+        return dict(flow="EXPORT", total_price="750.125", contact_phone="71000000",
+                    customer_location="DEMO-AZIZ-Tunis", vessel_at="2027-01-12T10:00",
+                    vessel_name="DEMO-AZIZ-Navire", expected_quantity=6, container_type="40 HC")
+
+    def test_export_before_numbers(self):
+        self.login(DATA_ENTRY)
+        payload = dict(self.sheet(), containers=[], transport=self.transport())
+        result = self.send("post", self.complete, payload, 201)
+        self.assertEqual(result["booking_containers"], [])
+        details = result["dossier"]["transport"]
+        self.assertEqual(details["next_step"], "COORDINATION")
+        self.assertEqual(details["expected_quantity"], 6)
+        self.assertEqual(details["total_price"], "750.125")
+        self.assertEqual(details["vessel_at"], "2027-01-12T10:00:00+01:00")
+        url = f"/api/v1/dossiers/{result['dossier']['id']}/"
+        self.assertEqual(self.client.get(url).json()["transport"], details)
+        self.login(PLANNER)
+        public = self.client.get(url).json()["transport"]
+        self.assertNotIn("total_price", public)
+        self.assertNotIn("contact_phone", public)
+
+    def test_import_number_and_return_required(self):
+        self.login(DATA_ENTRY)
+        details = self.transport()
+        for key in ("expected_quantity", "container_type", "vessel_name"):
+            del details[key]
+        details.update(flow="IMPORT", shipping_line="DEMO-AZIZ-Line")
+        payload = dict(self.sheet(), transport=details)
+        self.send("post", self.complete, payload, 400)
+        details["empty_return_location"] = "DEMO-AZIZ-Parc"
+        self.send("post", self.complete, dict(payload, containers=[]), 400)
+        result = self.send("post", self.complete, payload, 201)
+        self.assertEqual(result["dossier"]["transport"]["expected_quantity"], 2)
+        self.assertEqual(result["dossier"]["transport"]["next_step"], "PLANNING")
+        self.assertEqual(result["dossier"]["transport"]["total_price"], "750.125")
+
+    def test_invalid_transport_is_atomic(self):
+        self.login(DATA_ENTRY)
+        self.send("post", self.complete, dict(self.sheet(), transport=self.transport()), 400)
+        for bad in (dict(flow="OTHER"), dict(total_price="-1"), dict(total_price="1.0001"),
+                    dict(shipping_line="DEMO-AZIZ-Line"), dict(expected_quantity=0), dict(contact_phone="")):
+            self.send("post", self.complete, dict(self.sheet(), containers=[],
+                                                 transport={**self.transport(), **bad}), 400)
+        self.assertFalse(Customer.objects.exists())
+
     def test_write_permissions(self):
         for role in (None, PLANNER, DISPATCHER, FLEET_MANAGER, DATA_ENTRY):
             if role:

@@ -100,6 +100,7 @@ def create_operation(
     departure="",
     destination="",
     rotations=1,
+    customer_requested_at=None,
 ):
     """Create a planned operation and its initial history as one transaction."""
     if not isinstance(booking_container, BookingContainer) or booking_container.pk is None:
@@ -112,9 +113,10 @@ def create_operation(
     try:
         with transaction.atomic():
             try:
+                # A joined read can retain the pre-wait booking reference.
+                # Load related rows lazily after the link lock is acquired.
                 booking_container = (
                     BookingContainer.objects
-                    .select_related("container", "booking")
                     .select_for_update(of=("self",))
                     .get(pk=booking_container.pk)
                 )
@@ -123,6 +125,11 @@ def create_operation(
                     "booking_container": "Le conteneur de réservation sélectionné n'existe plus."
                 }) from exc
 
+            if customer_requested_at is None and TransportOperation.objects.filter(
+                booking_container=booking_container, customer_requested_at__isnull=False,
+                status=TransportOperation.Status.PLANNED,
+            ).exists():
+                raise ValidationError("Un BT export est déjà en attente de validation pour cette réservation.")
             operation = TransportOperation(
                 bt_number=f"TMP-{uuid4().hex}",
                 booking_container=booking_container,
@@ -130,6 +137,7 @@ def create_operation(
                 flow=flow,
                 operation_type=operation_type,
                 planned_start_at=planned_start_at,
+                customer_requested_at=customer_requested_at,
                 status=TransportOperation.Status.PLANNED,
                 departure=departure,
                 destination=destination,
@@ -229,6 +237,8 @@ def assign_resources(
         .get(pk=operation_id)
     )
 
+    if operation.customer_requested_at is not None:
+        raise ValidationError("Ce rendez-vous export attend la validation du planificateur.")
     if operation.status != TransportOperation.Status.PLANNED:
         raise ValidationError(
             "Seule une opération planifiée peut être affectée."

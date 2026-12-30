@@ -107,7 +107,7 @@ class ContainerAdmin(EntryAdmin):
         "revert_status",
     )
 
-    @admin.action(description="Avancer au statut suivant")
+    @admin.action(permissions=["change"], description="Avancer au statut suivant")
     def advance_status(self, request, queryset):
         self._change_selected_containers(
             request,
@@ -115,7 +115,7 @@ class ContainerAdmin(EntryAdmin):
             direction=1,
         )
 
-    @admin.action(description="Revenir au statut précédent")
+    @admin.action(permissions=["change"], description="Revenir au statut précédent")
     def revert_status(self, request, queryset):
         self._change_selected_containers(
             request,

@@ -7,7 +7,7 @@ from core.entry_api import EntryViewSet
 
 from .models import Customer
 from .permissions import CanReadCustomers
-from .serializers import CustomerInput, CustomerSerializer
+from .serializers import CustomerInput, CustomerSerializer, CustomerUpdateInput
 
 
 class CustomerViewSet(EntryViewSet):
@@ -15,6 +15,11 @@ class CustomerViewSet(EntryViewSet):
     serializer_class = CustomerSerializer
     permission_classes = [CanReadCustomers]
     queryset = Customer.objects.order_by("name", "id")
+
+    def get_serializer_class(self):
+        if self.action == "update":
+            return CustomerUpdateInput
+        return super().get_serializer_class()
 
     def get_queryset(self):
         queryset = super().get_queryset()

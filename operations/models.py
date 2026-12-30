@@ -87,6 +87,10 @@ class TransportOperation(models.Model):
         verbose_name="Date et heure prévues de début"
     )
 
+    customer_requested_at = models.DateTimeField(
+        null=True, blank=True, editable=False, verbose_name="Rendez-vous client export"
+    )
+
     planned_end_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -152,6 +156,10 @@ class TransportOperation(models.Model):
         verbose_name_plural = "Opérations de transport"
         ordering = ["-planned_start_at"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["booking_container"], condition=Q(customer_requested_at__isnull=False),
+                name="unique_export_appointment_per_link",
+            ),
             models.CheckConstraint(
                 condition=(
                     Q(planned_end_at__isnull=True)

@@ -72,7 +72,7 @@ class DossierViewSet(ReferenceViewSet):
     input_class = DossierInput
     serializer_class = DossierSerializer
     permission_classes = [CanReadLogistics]
-    queryset = Dossier.objects.select_related("customer", "booking").order_by("-created_at", "-id")
+    queryset = Dossier.objects.select_related("customer", "booking", "transport").order_by("-created_at", "-id")
 
     @action(detail=True, methods=["put"], serializer_class=CorrectionInput,
             permission_classes=[CanWriteEntry])
@@ -82,7 +82,7 @@ class DossierViewSet(ReferenceViewSet):
         with entry_transaction():
             dossier = self.get_object()
             correct_dossier(dossier, **payload.validated_data)
-            return Response(DossierSerializer(self.get_object()).data)
+            return Response(DossierSerializer(self.get_object(), context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=["post"], serializer_class=CompleteDossierInput)
     def complete(self, request):
@@ -91,7 +91,7 @@ class DossierViewSet(ReferenceViewSet):
         customer, dossier, booking, links = create_complete_dossier(**payload.validated_data)
         return Response({
             "customer": CustomerSerializer(customer).data,
-            "dossier": DossierSerializer(dossier).data,
+            "dossier": DossierSerializer(dossier, context=self.get_serializer_context()).data,
             "booking": BookingSerializer(booking).data,
             "booking_containers": BookingContainerSerializer(links, many=True).data,
         }, status=status.HTTP_201_CREATED)

@@ -1,5 +1,9 @@
 from core.permissions import HasAnyRole
-from core.roles import DISPATCHER, PLANNER
+from core.roles import COORDINATOR, DISPATCHER, PLANNER
+
+
+class CanCoordinateExports(HasAnyRole):
+    allowed_roles = (COORDINATOR,)
 
 
 class CanReadOperations(HasAnyRole):

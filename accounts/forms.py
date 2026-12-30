@@ -4,7 +4,7 @@ from django.contrib.auth.forms import (
 )
 from django.contrib.auth.models import Group
 
-from core.roles import ALL_ROLES, DATA_ENTRY, DISPATCHER, FLEET_MANAGER, PLANNER
+from core.roles import ALL_ROLES, COORDINATOR, DATA_ENTRY, DISPATCHER, FLEET_MANAGER, PLANNER
 
 from .email import (
     USER_EMAIL_ERROR_MESSAGES, USER_EMAIL_MAX_LENGTH, _prepare_user_email,
@@ -14,6 +14,7 @@ from .models import User
 
 
 ROLE_LABELS = {
+    COORDINATOR: "Coordination export",
     DATA_ENTRY: "Agent de saisie",
     PLANNER: "Planificateur",
     DISPATCHER: "Dispatcher",

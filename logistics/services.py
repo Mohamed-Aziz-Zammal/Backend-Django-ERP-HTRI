@@ -6,7 +6,7 @@ from django.utils import timezone
 from core.entry_services import entry_transaction, save_entry
 from customers.models import Customer
 
-from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier
+from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier, DossierTransport
 
 
 STATUS_ORDER = [
@@ -129,7 +129,7 @@ def save_container(instance, values):
     return save_entry(instance, values)
 
 
-def correct_dossier(dossier, *, dossier_reference, booking_id, booking_reference=None, seals):
+def correct_dossier(dossier, *, dossier_reference, booking_id, booking_reference=None, seals, original=None):
     """Caller holds the dossier row lock throughout the entry transaction."""
     booking = Booking.objects.select_for_update().filter(dossier=dossier).first()
     if (booking.pk if booking else None) != booking_id:
@@ -137,6 +137,12 @@ def correct_dossier(dossier, *, dossier_reference, booking_id, booking_reference
     if bool(booking) != bool(booking_reference):
         raise ValidationError("Vérifiez la référence du booking.")
     links = lock_booking(booking.pk) if booking else {}
+    conflict = "Cette fiche a été modifiée. Actualisez-la avant de réessayer."
+    if original and (
+        original["dossier_reference"] != dossier.dossier_reference
+        or original["booking_reference"] != (booking.booking_reference if booking else None)
+    ):
+        raise ValidationError(conflict)
     save_entry(dossier, {"dossier_reference": dossier_reference})
     if booking:
         save_entry(booking, {"booking_reference": booking_reference})
@@ -144,6 +150,8 @@ def correct_dossier(dossier, *, dossier_reference, booking_id, booking_reference
         link = links.pop(seal["id"], None)
         if not link:
             raise ValidationError("Conteneur inconnu ou répété. Actualisez la fiche.")
+        if "original" in seal and seal["original"] != link.seal_number:
+            raise ValidationError(conflict)
         save_entry(link, {"seal_number": seal["seal_number"]})
 
 
@@ -161,14 +169,22 @@ def save_assignment(instance, values):
 
 
 def create_complete_dossier(
-    *, dossier_reference, booking_reference, containers, customer_id=None, customer=None,
+    *, dossier_reference, booking_reference, containers, customer_id=None, customer=None, transport=None,
 ):
     """Existing IDs have been resolved to model instances by the input serializer."""
-    if not containers:
+    if transport and transport["flow"] == DossierTransport.Flow.EXPORT:
+        if containers:
+            raise ValidationError({"containers": "Les numéros seront saisis lors de la coordination export."})
+    elif not containers:
         raise ValidationError({"containers": "Ajoutez au moins un conteneur."})
     with entry_transaction():
         client = customer_id or save_entry(Customer(), customer)
         dossier = save_entry(Dossier(), {"customer": client, "dossier_reference": dossier_reference})
+        if transport:
+            details = dict(transport)
+            if details["flow"] == DossierTransport.Flow.IMPORT:
+                details["expected_quantity"] = len(containers)
+            save_entry(DossierTransport(dossier=dossier), details)
         booking = save_entry(Booking(), {"dossier": dossier, "booking_reference": booking_reference})
         links = []
         for index, line in enumerate(containers):

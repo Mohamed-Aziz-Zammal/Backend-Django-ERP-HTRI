@@ -29,3 +29,22 @@ class CustomerInput(EntryInput):
 
     def validate_code(self, value):
         return value or None
+
+
+class CustomerSnapshot(EntryInput):
+    name = serializers.CharField(trim_whitespace=False)
+    code = serializers.CharField(allow_blank=True, allow_null=True, trim_whitespace=False)
+    phone = serializers.CharField(allow_blank=True, trim_whitespace=False)
+    email = serializers.CharField(allow_blank=True, trim_whitespace=False)
+    address = serializers.CharField(allow_blank=True, trim_whitespace=False)
+
+
+class CustomerUpdateInput(CustomerInput):
+    original = CustomerSnapshot(required=False)
+
+    def validate(self, attrs):
+        original = attrs.pop("original", None)
+        # The entry view holds the customer lock during validation.
+        if original and any(getattr(self.instance, key) != value for key, value in original.items()):
+            raise serializers.ValidationError("Ce client a été modifié. Actualisez la fiche avant de réessayer.")
+        return attrs

@@ -17,6 +17,12 @@ class TransportOperationViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelV
         "driver",
     ).order_by("-planned_start_at", "-id")
 
+    def get_queryset(self):
+        rows = super().get_queryset()
+        if not CanCreateOperations().has_permission(self.request, self):
+            return rows.filter(customer_requested_at__isnull=True)
+        return rows
+
     def get_permissions(self):
         if self.action == "create":
             return [CanCreateOperations()]

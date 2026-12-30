@@ -66,7 +66,7 @@ class EntryViewSet(viewsets.ModelViewSet):
     def _write(self, request, creating):
         with entry_transaction():
             instance = self.queryset.model() if creating else self.get_object()
-            payload = self.get_serializer(data=request.data)
+            payload = self.get_serializer(instance=None if creating else instance, data=request.data)
             payload.is_valid(raise_exception=True)
             saved = self.persist(instance, payload.validated_data)
             data = self.serializer_class(saved, context=self.get_serializer_context()).data

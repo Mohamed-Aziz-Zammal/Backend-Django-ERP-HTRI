@@ -1,10 +1,34 @@
 from rest_framework import serializers
 
-from core.entry_api import EntryInput
+from django.utils.functional import cached_property
+from core.entry_api import CanWriteEntry, EntryInput
 from customers.models import Customer
 from customers.serializers import CustomerInput
 
-from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier
+from .models import Booking, BookingContainer, Container, ContainerMovement, Dossier, DossierTransport
+
+
+class TransportInput(EntryInput):
+    flow = serializers.ChoiceField(choices=DossierTransport.Flow.choices)
+    total_price = serializers.DecimalField(max_digits=15, decimal_places=3, min_value=0)
+    contact_phone = serializers.CharField(max_length=30)
+    customer_location = serializers.CharField(max_length=255)
+    vessel_at = serializers.DateTimeField()
+    vessel_name = serializers.CharField(max_length=100, required=False)
+    expected_quantity = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
+    container_type = serializers.CharField(max_length=30, required=False)
+    shipping_line = serializers.CharField(max_length=100, required=False)
+    empty_return_location = serializers.CharField(max_length=255, required=False)
+
+    def validate(self, attrs):
+        export = {"vessel_name", "expected_quantity", "container_type"}
+        inbound = {"shipping_line", "empty_return_location"}
+        required, excluded = (export, inbound) if attrs["flow"] == "EXPORT" else (inbound, export)
+        errors = {key: "Ce champ est obligatoire." for key in required - attrs.keys()}
+        errors.update({key: "Ce champ ne concerne pas ce flux." for key in excluded & attrs.keys()})
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
 
 class LockSerializer(serializers.ModelSerializer):
@@ -20,6 +44,23 @@ class LockSerializer(serializers.ModelSerializer):
 
 
 class DossierSerializer(LockSerializer):
+    @cached_property
+    def can_read_commercial(self):
+        request = self.context.get("request")
+        return request and CanWriteEntry().has_permission(request, None)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        transport = getattr(instance, "transport", None)
+        if transport:
+            details = TransportInput(transport).data
+            if not self.can_read_commercial:
+                details.pop("total_price")
+                details.pop("contact_phone")
+            details["next_step"] = "COORDINATION" if transport.flow == "EXPORT" else "PLANNING"
+            data["transport"] = details
+        return data
+
     booking = serializers.IntegerField(source="booking.pk", read_only=True, allow_null=True)
     booking_reference = serializers.CharField(source="booking.booking_reference", read_only=True, allow_null=True)
     booking_created_at = serializers.DateTimeField(source="booking.created_at", read_only=True, allow_null=True)
@@ -109,12 +150,19 @@ class ContainerMovementSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ReferenceSnapshot(EntryInput):
+    dossier_reference = serializers.CharField(max_length=100, trim_whitespace=False)
+    booking_reference = serializers.CharField(max_length=100, allow_null=True, trim_whitespace=False)
+
+
 class SealInput(EntryInput):
+    original = serializers.CharField(max_length=100, allow_blank=True, required=False, trim_whitespace=False)
     id = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     seal_number = serializers.CharField(max_length=100, allow_blank=True)
 
 
 class CorrectionInput(EntryInput):
+    original = ReferenceSnapshot(required=False)
     dossier_reference = serializers.CharField(max_length=100)
     booking_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, allow_null=True)
     booking_reference = serializers.CharField(max_length=100, required=False)
@@ -158,7 +206,8 @@ class CompleteDossierInput(EntryInput):
     customer = CustomerInput(required=False)
     dossier_reference = serializers.CharField(max_length=100)
     booking_reference = serializers.CharField(max_length=100)
-    containers = ContainerLineInput(many=True, allow_empty=False)
+    transport = TransportInput(required=False)
+    containers = ContainerLineInput(many=True)
 
     def validate(self, attrs):
         if ("customer_id" in attrs) == ("customer" in attrs):
