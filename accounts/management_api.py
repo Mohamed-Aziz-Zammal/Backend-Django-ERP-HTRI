@@ -19,7 +19,9 @@ from rest_framework.views import APIView
 from core.roles import ALL_ROLES
 from .forms import AccountCreationForm, ROLE_LABELS, is_employee
 from .models import ConnectionPeriod, User
-from .session_services import ABSOLUTE_SESSION_LIFETIME, SESSION_INACTIVITY_TIMEOUT, evaluate_session_expiration
+from .session_services import (
+    ABSOLUTE_SESSION_LIFETIME, SESSION_INACTIVITY_TIMEOUT, change_account_password, evaluate_session_expiration,
+)
 
 
 class AccountAdministrator(BasePermission):
@@ -107,15 +109,39 @@ class Accounts(APIView):
         return Response({"id": employee.pk}, status=201)
 
 
+def locked_employee(request, pk):
+    employee = get_object_or_404(User.objects.select_for_update(), pk=pk)
+    if not is_employee(employee) or employee.pk == request.user.pk:
+        raise PermissionDenied("Ce compte est protégé.")
+    return employee
+
+
+@method_decorator(never_cache, name="dispatch")
+@method_decorator(sensitive_post_parameters("password1", "password2"), name="dispatch")
+class EmployeePassword(APIView):
+    permission_classes = [AccountAdministrator]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        employee = locked_employee(request, pk)
+        data = request.data
+        if not isinstance(data, dict) or set(data) != {"password1", "password2"} or any(
+            not isinstance(value, str) or not value.strip() for value in data.values()
+        ):
+            raise serializers.ValidationError("Saisissez et confirmez le nouveau mot de passe.")
+        if data["password1"] != data["password2"]:
+            raise serializers.ValidationError({"password2": "Les mots de passe ne correspondent pas."})
+        change_account_password(user_id=employee.pk, password=data["password1"])
+        return Response(status=204)
+
+
 @method_decorator(never_cache, name="dispatch")
 class Access(APIView):
     permission_classes = [AccountAdministrator]
 
     @transaction.atomic
     def post(self, request, pk):
-        employee = get_object_or_404(User.objects.select_for_update(), pk=pk)
-        if not is_employee(employee) or employee.pk == request.user.pk:
-            raise PermissionDenied("Ce compte est protégé.")
+        employee = locked_employee(request, pk)
         data = request.data
         if isinstance(data, dict) and set(data) == {"active"} and type(data["active"]) is bool:
             # The deactivation trigger also revokes the shared session authority.

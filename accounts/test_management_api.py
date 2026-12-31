@@ -3,7 +3,7 @@ from secrets import token_urlsafe
 from uuid import uuid4
 
 from django.contrib.auth.models import Group
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.utils import timezone
 
 from core.roles import DIRECTOR, PLANNER
@@ -21,6 +21,7 @@ class ManagementTests(TestCase):
                                               is_superuser=True, is_staff=True)
         self.user = User.objects.create_user("DEMO-AZIZ-user", "DEMO-AZIZ-user@example.test")
         self.access = f"{self.url}{self.user.pk}/access/"
+        self.password_url = f"{self.url}{self.user.pk}/password/"
         self.role = Group.objects.get_or_create(name=PLANNER)[0]
         force_session(self.client, self.admin)
 
@@ -43,6 +44,52 @@ class ManagementTests(TestCase):
             self.post(self.url, {}, 403)
             self.post(self.access, {"active": False}, 403)
             self.client.logout()
+
+    def test_reset_revokes_only_employee_session(self):
+        employee = Client()
+        self.user.groups.add(self.role)
+        force_session(employee, self.user)
+        password = " " + token_urlsafe(24) + " "
+        response = self.post(self.password_url, dict(password1=password, password2=password), 204)
+        self.assertEqual(response.content, b"")
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(password))
+        self.assertEqual(employee.get("/api/v1/me/").status_code, 403)
+        self.assertEqual(self.row()["roles"], [PLANNER])
+        self.assertFalse(self.row()["online"])
+
+    def test_reset_validation_preserves_session_and_password(self):
+        force_session(Client(), self.user)
+        password = token_urlsafe(24)
+        for bad in ({}, {"password1": password}, dict(password1=password, password2="different"),
+                    dict(password1="123", password2="123"), dict(password1=None, password2=None),
+                    dict(password1=password, password2=password, active=True)):
+            self.post(self.password_url, bad, 400)
+        self.assertTrue(self.row()["online"])
+        self.assertEqual(User.objects.get(pk=self.user.pk).password, self.user.password)
+
+    def test_reset_requires_admin_and_csrf_and_protects_staff(self):
+        password = token_urlsafe(24)
+        data = dict(password1=password, password2=password)
+        self.post(f"{self.url}{self.admin.pk}/password/", data, 403)
+        self.post(f"{self.url}0/password/", data, 404)
+        self.assertEqual(self.client.get(self.password_url).status_code, 405)
+        strict = Client(enforce_csrf_checks=True)
+        force_session(strict, self.admin)
+        self.assertEqual(strict.post(self.password_url, data, content_type="application/json").status_code, 403)
+        force_session(self.client, self.admin)
+        staff = User.objects.create_user("DEMO-AZIZ-staff", "DEMO-AZIZ-staff@example.test", is_staff=True)
+        self.post(f"{self.url}{staff.pk}/password/", data, 403)
+        force_session(self.client, staff)
+        self.post(self.password_url, data, 403)
+        self.client.logout()
+        self.post(self.password_url, data, 403)
+
+    def test_reset_keeps_suspended_user_inactive(self):
+        self.post(self.access, {"active": False})
+        password = token_urlsafe(24)
+        self.post(self.password_url, dict(password1=password, password2=password), 204)
+        self.assertFalse(self.row()["active"])
 
     def test_creation_and_permissions(self):
         password = token_urlsafe(26)
