@@ -1,4 +1,6 @@
 
+from decimal import Decimal, ROUND_HALF_UP
+
 from django.db import models, transaction
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -345,7 +347,8 @@ class PurchaseLine(models.Model):
             self.quantity is not None
             and self.unit_price is not None
         ):
-            self.amount = self.quantity * self.unit_price
+            self.amount = (self.quantity * self.unit_price).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            self._meta.get_field("amount").clean(self.amount, self)
 
         if self.intervention_id:
             if self.line_type != self.LineType.DIRECT:

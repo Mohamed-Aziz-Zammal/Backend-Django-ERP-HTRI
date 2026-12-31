@@ -129,6 +129,16 @@ def get_oil_change_status(vehicle):
         else last_change_km
     )
 
+    return {
+        "vehicle": vehicle,
+        "last_oil_change": last_oil_change,
+        "last_change_km": last_change_km,
+        "current_km": current_km,
+        **oil_schedule(last_change_km, current_km, setting),
+    }
+
+
+def oil_schedule(last_change_km, current_km, setting):
     next_due_km = (
         last_change_km + setting.oil_change_interval_km
     )
@@ -145,11 +155,7 @@ def get_oil_change_status(vehicle):
         status = "NORMAL"
 
     return {
-        "vehicle": vehicle,
-        "last_oil_change": last_oil_change,
-        "last_change_km": last_change_km,
         "next_due_km": next_due_km,
-        "current_km": current_km,
         "remaining_km": remaining_km,
         "status": status,
     }
