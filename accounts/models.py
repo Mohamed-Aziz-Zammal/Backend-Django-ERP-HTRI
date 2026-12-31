@@ -117,3 +117,18 @@ class AccountSessionState(models.Model):
                 condition=models.Q(last_activity_at__gte=models.F("authenticated_at")),
             ),
         ]
+
+
+class ConnectionPeriod(models.Model):
+    """One period per login, without session keys, tokens or activity content."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="connections")
+    started_at = models.DateTimeField()
+    closed_at = models.DateTimeField(null=True)
+    final_activity_at = models.DateTimeField(null=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=["user"], condition=models.Q(closed_at=None),
+                                    name="accounts_one_open_connection"),
+        ]
