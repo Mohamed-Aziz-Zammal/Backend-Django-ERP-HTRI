@@ -45,15 +45,19 @@ class EntryApiTests(TestCase):
     def transport(self):
         return dict(flow="EXPORT", total_price="750.125", contact_phone="71000000",
                     customer_location="DEMO-AZIZ-Tunis", vessel_at="2027-01-12T10:00",
-                    vessel_name="DEMO-AZIZ-Navire", expected_quantity=6, container_type="40 HC")
+                    vessel_name="DEMO-AZIZ-Navire", expected_quantity=6, container_type="40 HC",
+                    shipping_line="DEMO-AZIZ-Line")
 
     def test_export_before_numbers(self):
         self.login(DATA_ENTRY)
-        payload = dict(self.sheet(), containers=[], transport=self.transport())
+        note = "DEMO-AZIZ-Conteneurs propres pour produits alimentaires"
+        payload = dict(self.sheet(), containers=[], transport=dict(self.transport(), customer_instructions=note))
         result = self.send("post", self.complete, payload, 201)
         self.assertEqual(result["booking_containers"], [])
         details = result["dossier"]["transport"]
         self.assertEqual(details["next_step"], "COORDINATION")
+        self.assertEqual(details["shipping_line"], "DEMO-AZIZ-Line")
+        self.assertEqual(details["customer_instructions"], note)
         self.assertEqual(details["expected_quantity"], 6)
         self.assertEqual(details["total_price"], "750.125")
         self.assertEqual(details["vessel_at"], "2027-01-12T10:00:00+01:00")
@@ -64,6 +68,18 @@ class EntryApiTests(TestCase):
         self.assertNotIn("total_price", public)
         self.assertNotIn("contact_phone", public)
 
+    def test_export_requires_carrier_but_not_instructions(self):
+        self.login(DATA_ENTRY)
+        transport = self.transport()
+        del transport["shipping_line"]
+        payload = dict(self.sheet(), containers=[], transport=transport)
+        error = self.send("post", self.complete, payload, 400)
+        self.assertIn("shipping_line", error["transport"])
+        transport["shipping_line"] = " DEMO-AZIZ-Autre compagnie "
+        result = self.send("post", self.complete, payload, 201)["dossier"]["transport"]
+        self.assertEqual(result["shipping_line"], "DEMO-AZIZ-Autre compagnie")
+        self.assertEqual(result["customer_instructions"], "")
+
     def test_import_number_and_return_required(self):
         self.login(DATA_ENTRY)
         details = self.transport()
@@ -73,6 +89,8 @@ class EntryApiTests(TestCase):
         payload = dict(self.sheet(), transport=details)
         self.send("post", self.complete, payload, 400)
         details["empty_return_location"] = "DEMO-AZIZ-Parc"
+        self.send("post", self.complete, dict(payload, transport=dict(
+            details, customer_instructions="DEMO-AZIZ-Export")), 400)
         self.send("post", self.complete, dict(payload, containers=[]), 400)
         result = self.send("post", self.complete, payload, 201)
         self.assertEqual(result["dossier"]["transport"]["expected_quantity"], 2)
@@ -83,7 +101,9 @@ class EntryApiTests(TestCase):
         self.login(DATA_ENTRY)
         self.send("post", self.complete, dict(self.sheet(), transport=self.transport()), 400)
         for bad in (dict(flow="OTHER"), dict(total_price="-1"), dict(total_price="1.0001"),
-                    dict(shipping_line="DEMO-AZIZ-Line"), dict(expected_quantity=0), dict(contact_phone="")):
+                    dict(shipping_line="  "), dict(shipping_line="DEMO-AZIZ-" + "x" * 100),
+                    dict(customer_instructions="DEMO-AZIZ-" + "x" * 1000),
+                    dict(empty_return_location="DEMO-AZIZ-Parc"), dict(expected_quantity=0), dict(contact_phone="")):
             self.send("post", self.complete, dict(self.sheet(), containers=[],
                                                  transport={**self.transport(), **bad}), 400)
         self.assertFalse(Customer.objects.exists())

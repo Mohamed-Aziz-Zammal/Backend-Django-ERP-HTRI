@@ -17,13 +17,16 @@ class TransportInput(EntryInput):
     vessel_name = serializers.CharField(max_length=100, required=False)
     expected_quantity = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
     container_type = serializers.CharField(max_length=30, required=False)
-    shipping_line = serializers.CharField(max_length=100, required=False)
+    shipping_line = serializers.CharField(max_length=100)
+    customer_instructions = serializers.CharField(max_length=1000, required=False, allow_blank=True)
     empty_return_location = serializers.CharField(max_length=255, required=False)
 
     def validate(self, attrs):
         export = {"vessel_name", "expected_quantity", "container_type"}
-        inbound = {"shipping_line", "empty_return_location"}
+        inbound = {"empty_return_location"}
         required, excluded = (export, inbound) if attrs["flow"] == "EXPORT" else (inbound, export)
+        if attrs["flow"] == "IMPORT":
+            excluded = excluded | {"customer_instructions"}
         errors = {key: "Ce champ est obligatoire." for key in required - attrs.keys()}
         errors.update({key: "Ce champ ne concerne pas ce flux." for key in excluded & attrs.keys()})
         if errors:

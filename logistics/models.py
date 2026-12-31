@@ -44,6 +44,7 @@ class DossierTransport(models.Model):
     expected_quantity = models.PositiveIntegerField()
     container_type = models.CharField(max_length=30, blank=True)
     shipping_line = models.CharField(max_length=100, blank=True)
+    customer_instructions = models.CharField(max_length=1000, blank=True)
     empty_return_location = models.CharField(max_length=255, blank=True)
 
 

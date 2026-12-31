@@ -908,7 +908,9 @@ remaining_km = next_due_km - latest_vehicle_odometer_km
 
 تضيف فيشة زينب كائن `transport` وتُحفظ تفاصيله في `DossierTransport` داخل نفس المعاملة بعد تطبيق ترحيل `logistics.0004_dossiertransport`. تشمل الحقول المشتركة `flow` و`contact_phone` و`customer_location` و`vessel_at` (التوقيت المحلي لتونس عند غياب الإزاحة) و`total_price` (إجمالي الملف بالدينار، غير سالب، ثلاث منازل عشرية كحد أقصى).
 
-- `EXPORT` يتطلّب `vessel_name` و`expected_quantity` الموجبة و`container_type`. تُرسل `containers: []` إلى حين إدخال الأرقام في مرحلة التنسيق.
+- `EXPORT` يتطلّب `vessel_name` و`expected_quantity` الموجبة و`container_type` واسم شركة الملاحة `shipping_line` (نص حر حتى 100 حرف). تُرسل `containers: []` إلى حين إدخال الأرقام في مرحلة التنسيق.
+- يضيف ترحيل `logistics.0005_export_customer_instructions` حقل `customer_instructions` الاختياري للتصدير على مستوى الملف (حتى 1000 حرف). تبقى الملاحظة فارغة في الملفات السابقة ولا تُفرض شركة ملاحة على البيانات القديمة. لا يُقبل إرسال الملاحظة في التوريد.
+- طُبّق الترحيل محليًا بعد نجاح 156 اختبارًا في `logistics` و`operations`، ونجح `migrate --check` بعد التطبيق.
 - `IMPORT` يتطلّب `shipping_line` و`empty_return_location` وسطر حاوية واحدًا على الأقل. يُحفظ العدد عند الفتح من عدد الأسطر.
 - تعرض استجابة الإنشاء وقراءة الملف تفاصيل `transport` عند وجودها، مع `next_step` المحسوب من نوع الملف (COORDINATION للتصدير وPLANNING للتوريد). يصف هذا الحقل وجهة الإحالة الأولية فقط. تعرض صلاحية الكتابة في مساحة الإدخال السعر وهاتف الاتصال، ويُحذفان من قراءة بقية الأدوار.
 
