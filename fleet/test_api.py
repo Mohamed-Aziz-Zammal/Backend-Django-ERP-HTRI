@@ -49,6 +49,40 @@ class FleetReadApiTests(TestCase):
     def test_anonymous_is_rejected(self):
         self.assert_access(403)
 
+    def test_directory_requires_dispatcher(self):
+        path = "/api/v1/dispatch-drivers/"
+        for role in (None, FLEET_MANAGER, PLANNER, DATA_ENTRY):
+            if role:
+                self.login(role)
+            self.assertEqual(self.client.get(path).status_code, 403)
+            for suffix in ("", "1/archive/", "1/reactivate/"):
+                self.assertEqual(self.client.post(path + suffix, {}, content_type="application/json").status_code, 403)
+
+    def test_driver_directory_and_reactivation(self):
+        self.login(DISPATCHER)
+        path = "/api/v1/dispatch-drivers/"
+
+        def post(suffix, body, code):
+            response = self.client.post(path + suffix, body, content_type="application/json")
+            self.assertEqual(response.status_code, code, response.content[:400])
+            return response
+
+        payload = dict(full_name=" DEMO-AZIZ-New ", phone="71000000")
+        post("", dict(payload, is_active=False), 400)
+        post("", {"full_name": " "}, 400)
+        pk = post("", payload, 201).json()["id"]
+        post("", payload, 400)
+        result = self.client.get(path, {"search": "71000000"}).json()["results"]
+        self.assertEqual(result[0]["full_name"], "DEMO-AZIZ-New")
+        self.assertFalse(result[0]["reserved"])
+        post(f"{pk}/archive/", {}, 204)
+        self.assertEqual(self.client.get(path, {"search": "New"}).json()["count"], 0)
+        self.assertEqual(self.client.get(path, {"archived": 1}).json()["results"][0]["id"], pk)
+        post("", payload, 400)
+        post(f"{pk}/reactivate/", {}, 204)
+        self.assertTrue(Driver.objects.get(pk=pk).is_active)
+        self.assertEqual(self.client.delete(path + str(pk) + "/archive/").status_code, 405)
+
     def test_user_without_role_is_rejected(self):
         self.login()
         self.assert_access(403)

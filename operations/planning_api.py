@@ -118,12 +118,7 @@ def tracking_rows(tab, term):
     )
     counts = journeys.aggregate(active=Count("pk", filter=Q(pending__gt=0)),
                                 finished=Count("pk", filter=Q(pending=0)))
-    via_park = Q(route_override="PARK") | Q(route_override="", load__route="PARK")
-    park_filters = {
-        "park": Q(stage="PARKED"),
-        "incoming": Q(stage="TO_PARK"),
-        "planned": via_park & Q(parked_at__isnull=True) & ~Q(stage__in=(*execution.FINAL, "TO_PARK", "PARKED")),
-    }
+    park_filters = execution.park_filters()
     counts.update(matches.aggregate(**{name: Count("pk", filter=rule) for name, rule in park_filters.items()}))
     if tab in park_filters:
         rows = matches.filter(park_filters[tab])

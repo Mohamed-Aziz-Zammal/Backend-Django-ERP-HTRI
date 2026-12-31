@@ -43,6 +43,7 @@ class Vehicle(models.Model):
 
 
 class Driver(models.Model):
+    is_active = models.BooleanField(default=True, editable=False, verbose_name="Actif")
     full_name = models.CharField(
         max_length=200,
         verbose_name="Nom et prénom"

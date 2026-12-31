@@ -176,10 +176,37 @@ class ExecutionTests(PlanningFixture, TestCase):
         self.assertEqual(self.detail()["current"]["status"], "PLANNED")
         self.assign(start=self.end.isoformat(), end=(self.end + timedelta(hours=2)).isoformat())
 
+    def test_archived_driver_cannot_be_assigned_and_history_survives(self):
+        self.release(self.links[:1])
+        path = f"/api/v1/dispatch-drivers/{self.driver.pk}/"
+
+        def change(action, code):
+            result = self.client.post(path + action + "/", {}, content_type="application/json")
+            self.assertEqual(result.status_code, code, result.content[:400])
+
+        change("archive", 204)
+        self.assertNotIn(self.driver.pk, [r["id"] for r in self.available()["driver"]["entries"]])
+        self.assign(400)
+        change("reactivate", 204)
+        self.assign()
+        change("archive", 400)
+        self.steps("TO_DEPOT")
+        change("archive", 400)
+        self.steps("COLLECTED", "TO_CLIENT", "AT_CLIENT", "LOADING", "LOADED", "TO_PORT", "DELIVERED")
+        self.send("bonus", operation_id=self.detail()["current"]["id"], amount="30.000",
+                  reason="DEMO-AZIZ-Extra", date="2027-01-04", request_id=str(uuid4()))
+        change("archive", 204)
+        self.assertEqual(self.detail()["current"]["driver"], self.driver.full_name)
+        self.assertEqual(self.client.get(self.root + "weekly/?day=2027-01-04").json()["total"], "30.000")
+
     def test_import_via_park_and_direct_export(self):
         self.release([self.inbound], route="PARK")
         self.assign()
-        self.steps("FROM_PORT", "TO_PARK", "PARKED")
+        self.assertEqual(self.client.get(self.root + "?tab=planned").json()["count"], 1)
+        self.steps("FROM_PORT", "TO_PARK")
+        self.assertEqual(self.client.get(self.root + "?tab=incoming").json()["count"], 1)
+        self.steps("PARKED")
+        self.assertEqual(self.client.get(self.root + "?tab=park").json()["count"], 1)
         instant = (timezone.now() + timedelta(minutes=2)).isoformat()
         self.send("departure", departure=instant)
         self.assign(start=instant)

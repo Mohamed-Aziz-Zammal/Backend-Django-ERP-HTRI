@@ -278,7 +278,8 @@ def assign_resources(
     # same truck at the same time are serialized here, so the conflict
     # check below cannot be bypassed by a race condition.
     Vehicle.objects.select_for_update().get(pk=vehicle.pk)
-    Driver.objects.select_for_update().get(pk=driver.pk)
+    if not Driver.objects.select_for_update().get(pk=driver.pk).is_active:
+        raise ValidationError("Ce chauffeur est archivé. Choisissez un chauffeur actif.")
     if trailer is not None:
         Trailer.objects.select_for_update().get(pk=trailer.pk)
 

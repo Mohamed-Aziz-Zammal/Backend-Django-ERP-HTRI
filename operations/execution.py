@@ -26,6 +26,15 @@ LABELS = {
 FINAL = ("RETURNED", "DELIVERED")
 
 
+def park_filters():
+    via_park = Q(route_override="PARK") | Q(route_override="", load__route="PARK")
+    return {
+        "park": Q(stage="PARKED"),
+        "incoming": Q(stage="TO_PARK"),
+        "planned": via_park & Q(parked_at__isnull=True) & ~Q(stage__in=(*FINAL, "TO_PARK", "PARKED")),
+    }
+
+
 def current(item):
     return item.park_operation or item.operation
 
@@ -121,8 +130,11 @@ def availability(start, end):
     result = {}
     for key, model, name in (("driver", Driver, "full_name"), ("vehicle", Vehicle, "registration_number"),
                              ("trailer", Trailer, "registration_number")):
-        entries = [{"id": pk, "label": label, "reason": blocked[key].get(pk)}
-                   for pk, label in model.objects.order_by(name, "pk").values_list("pk", name)]
+        rows = model.objects.order_by(name, "pk")
+        if key == "driver":
+            rows = rows.filter(is_active=True)
+        entries = [{"id": row.pk, "label": getattr(row, name), "reason": blocked[key].get(row.pk),
+                    **({"phone": row.phone} if key == "driver" else {})} for row in rows]
         result[key] = {"total": len(entries), "available": sum(not row["reason"] for row in entries),
                        "maintenance": sum(reason.startswith("Maintenance") for reason in blocked[key].values()),
                        "entries": entries}

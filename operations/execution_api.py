@@ -105,7 +105,7 @@ class ExecutionViewSet(viewsets.GenericViewSet):
         waiting = Q(operation__status="PLANNED") | Q(park_operation__status="PLANNED")
         filters = {
             "active": ~Q(stage__in=service.FINAL), "waiting": waiting,
-            "park": Q(stage="PARKED"), "finished": Q(stage__in=service.FINAL),
+            **service.park_filters(), "finished": Q(stage__in=service.FINAL),
             "client": Q(stage="TO_CLIENT"), "onsite": Q(stage__in=["AT_CLIENT", "LOADING", "LOADED", "UNLOADING", "UNLOADED"]),
             "port": Q(stage="TO_PORT"), "delivered": Q(stage="DELIVERED"),
         }
