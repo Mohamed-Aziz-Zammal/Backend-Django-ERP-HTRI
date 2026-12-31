@@ -11,7 +11,7 @@ from core.entry_api import EntryInput
 from fleet.models import Driver, Trailer, Vehicle
 from . import execution as service
 from .models import DispatchLoad
-from .permissions import CanManagePark, CanReceiveLoads
+from .permissions import CanManagePark, CanReadBonuses, CanReceiveLoads
 from .planning_api import describe
 
 
@@ -148,7 +148,7 @@ class ExecutionViewSet(viewsets.GenericViewSet):
     def availability(self, request):
         return Response(service.availability(**self.validate_input(request.query_params)))
 
-    @action(detail=False, methods=["get"], serializer_class=Week)
+    @action(detail=False, methods=["get"], serializer_class=Week, permission_classes=[CanReadBonuses])
     def weekly(self, request):
         return Response(service.weekly_report(**self.validate_input(request.query_params)))
 

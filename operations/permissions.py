@@ -1,5 +1,13 @@
 from core.permissions import HasAnyRole
-from core.roles import COORDINATOR, DISPATCHER, PLANNER
+from core.roles import COORDINATOR, DIRECTOR, DISPATCHER, PLANNER
+
+
+class CanMonitorDossiers(HasAnyRole):
+    allowed_roles = (DIRECTOR, PLANNER)
+
+
+class CanReadBonuses(HasAnyRole):
+    allowed_roles = (DIRECTOR, DISPATCHER)
 
 
 class CanCoordinateExports(HasAnyRole):
