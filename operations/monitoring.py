@@ -1,18 +1,21 @@
 """Read-only booking progress. Never count BTs or use the reusable container's global status."""
 from collections import Counter
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import Case, Count, Exists, F, OuterRef, Prefetch, Q, Sum, Value, When
+from django.db.models import Case, Count, Exists, F, Max, OuterRef, Prefetch, Q, Sum, Value, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework import serializers, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from core.roles import DIRECTOR
 from logistics.models import BookingContainer, Dossier
 from . import execution
 from .execution_api import stamp
-from .models import DispatchEvent, TransportOperation
-from .permissions import CanMonitorDossiers
+from .models import DispatchEvent, DispatchItem, DispatchLoad, TransportOperation
+from .permissions import CanMonitorDossiers, CanReadDirection
 
 
 LINK = "booking__booking_containers"
@@ -69,9 +72,10 @@ def overview(row, commercial, now):
     return result
 
 
-def memberships(row):
-    return BookingContainer.objects.filter(booking__dossier=row).select_related(
-        "container", "dispatch_item__load", "dispatch_item__operation", "dispatch_item__park_operation"
+def memberships():
+    return BookingContainer.objects.select_related(
+        "container", "booking__dossier__transport", "booking__dossier__customer",
+        "dispatch_item__load", "dispatch_item__operation", "dispatch_item__park_operation"
     ).prefetch_related(
         Prefetch("transport_operations", queryset=TransportOperation.objects.select_related(
             "driver", "vehicle", "trailer").order_by("pk"), to_attr="trips"),
@@ -96,6 +100,7 @@ def container_info(link, details):
 
     return {
         "id": link.pk, "number": link.container.container_number,
+        "load": item.load_id if item else None,
         "type": link.container.container_type or details.container_type,
         "appointment": stamp(appointment), "stage": stage, "label": label,
         "finished": stage == FINISH[details.flow],
@@ -118,6 +123,87 @@ def container_info(link, details):
     }
 
 
+class DirectionFilters(serializers.Serializer):
+    flow = serializers.ChoiceField(choices=list(FINISH), required=False)
+    search = serializers.CharField(max_length=254, allow_blank=True, default="")
+    view = serializers.ChoiceField(choices=[
+        "dossiers", "open", "waiting", "running", "finished", "late", "soon", "missing",
+        "active", "completed", "containers", "ready", "park", "planned", "incoming",
+    ], default="dossiers")
+
+
+def scoped_dossiers(rows, values):
+    if values.get("flow"):
+        rows = rows.filter(transport__flow=values["flow"])
+    term = values["search"]
+    if term:
+        # Match the dossier without filtering out its other booking memberships.
+        match = BookingContainer.objects.filter(booking__dossier=OuterRef("pk")).filter(
+            Q(container__container_number__icontains=term) | Q(transport_operations__bt_number__icontains=term))
+        rows = rows.filter(Q(dossier_reference__icontains=term) | Q(customer__name__icontains=term)
+                           | Q(booking__booking_reference__icontains=term) | Exists(match))
+    return rows
+
+
+def dossier_counts(rows, now):
+    filters = {key: Q(state=key) for key in ("waiting", "running", "finished")}
+    export_open = Q(transport__flow="EXPORT") & ~Q(state="finished")
+    filters.update(open=~Q(state="finished"), park=Q(parked__gt=0),
+                   late=export_open & Q(transport__vessel_at__lt=now),
+                   soon=export_open & Q(transport__vessel_at__gte=now, transport__vessel_at__lte=now + timedelta(days=1)),
+                   missing=Q(registered__lt=F("total")))
+    summary = rows.aggregate(
+        dossiers=Count("pk"), containers=Sum("total", default=0), delivered=Sum("completed", default=0),
+        registered_count=Sum("registered", default=0), at_park=Sum("parked", default=0),
+        **{key: Count("pk", filter=q) for key, q in filters.items()}
+    )
+    summary["remaining"] = summary["containers"] - summary["delivered"]
+    return summary, filters
+
+
+def activity(rows, view, summary, filters):
+    ids = rows.order_by().values("pk")
+    items = execution.sent_items().filter(booking_container__booking__dossier_id__in=ids)
+    buckets = execution.park_filters()
+    buckets["ready"] = Q(operation__status="PLANNED") | Q(park_operation__status="PLANNED")
+    summary.update(items.aggregate(**{key: Count("pk", filter=q) for key, q in buckets.items()}))
+    # A group may span bookings. Always check every partner before marking it complete.
+    loads = DispatchLoad.objects.filter(pk__in=items.order_by().values("load_id")).annotate(
+        pending=Count("items", filter=~Q(items__stage__in=execution.FINAL)),
+        ended=Max(Coalesce("items__park_operation__actual_ended_at", "items__operation__actual_ended_at")),
+    )
+    summary.update(loads.aggregate(active=Count("pk", filter=Q(pending__gt=0)),
+                                   completed=Count("pk", filter=Q(pending=0))))
+    if view in ("active", "completed"):
+        loads = loads.prefetch_related(Prefetch("items", queryset=DispatchItem.objects.only(
+            "load_id", "booking_container_id").order_by("pk")))
+        if view == "completed":
+            loads = loads.filter(pending=0).order_by("-ended", "-pk")
+        else:
+            loads = loads.filter(pending__gt=0).order_by("priority", "pk")
+        return "journeys", loads
+    if view in buckets:
+        items = items.filter(buckets[view])
+        if view == "park":
+            items = items.order_by("parked_at", "pk")
+        return "items", items
+    if view == "containers":
+        return "containers", memberships().filter(booking__dossier_id__in=ids).order_by("-booking__dossier_id", "pk")
+    if view in filters:
+        rows = rows.filter(filters[view])
+    return "dossiers", rows.order_by(Case(When(state="finished", then=1), default=0), "transport__vessel_at", "pk")
+
+
+def activity_line(link):
+    dossier = link.booking.dossier
+    return {
+        **container_info(link, dossier.transport), "dossier": dossier.pk, "reference": dossier.dossier_reference,
+        "booking": link.booking.booking_reference, "customer": dossier.customer.name,
+        "location": dossier.transport.customer_location, "flow": dossier.transport.flow,
+        "vessel_at": stamp(dossier.transport.vessel_at),
+    }
+
+
 class MonitoringViewSet(viewsets.GenericViewSet):
     permission_classes = [CanMonitorDossiers]
     queryset = progress_rows()
@@ -131,25 +217,9 @@ class MonitoringViewSet(viewsets.GenericViewSet):
         params = Filters(data=request.query_params)
         params.is_valid(raise_exception=True)
         values = params.validated_data
-        rows = self.get_queryset()
-        if values.get("flow"):
-            rows = rows.filter(transport__flow=values["flow"])
-        term = values["search"]
-        if term:
-            # Matching one number must not narrow the counts for its entire booking.
-            match = BookingContainer.objects.filter(booking__dossier=OuterRef("pk")).filter(
-                Q(container__container_number__icontains=term) | Q(transport_operations__bt_number__icontains=term))
-            rows = rows.filter(Q(dossier_reference__icontains=term) | Q(customer__name__icontains=term)
-                               | Q(booking__booking_reference__icontains=term) | Exists(match))
+        rows = scoped_dossiers(self.get_queryset(), values)
         now = timezone.now()
-        filters = {key: Q(state=key) for key in ("waiting", "running", "finished")}
-        filters.update(open=~Q(state="finished"), park=Q(parked__gt=0),
-                       late=Q(transport__flow="EXPORT", transport__vessel_at__lt=now) & ~Q(state="finished"))
-        summary = rows.aggregate(
-            dossiers=Count("pk"), containers=Sum("total", default=0), delivered=Sum("completed", default=0),
-            at_park=Sum("parked", default=0), **{key: Count("pk", filter=q) for key, q in filters.items()}
-        )
-        summary["remaining"] = summary["containers"] - summary["delivered"]
+        summary, filters = dossier_counts(rows, now)
         if values.get("state"):
             rows = rows.filter(filters[values["state"]])
         commercial = self.commercial()
@@ -157,10 +227,36 @@ class MonitoringViewSet(viewsets.GenericViewSet):
         response.data.update(summary=summary, as_of=stamp(now))
         return response
 
+    @action(detail=False, methods=["get"], permission_classes=[CanReadDirection])
+    def direction(self, request):
+        params = DirectionFilters(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        values = params.validated_data
+        now = timezone.now()
+        rows = scoped_dossiers(self.get_queryset(), values)
+        summary, filters = dossier_counts(rows, now)
+        kind, queryset = activity(rows, values["view"], summary, filters)
+        page = self.paginate_queryset(queryset)
+        if kind == "dossiers":
+            data = [overview(row, True, now) for row in page]
+        elif kind == "containers":
+            data = [activity_line(link) for link in page]
+        else:
+            groups = [list(row.items.all()) if kind == "journeys" else [row] for row in page]
+            links = {link.pk: link for link in memberships().filter(
+                pk__in=[item.booking_container_id for group in groups for item in group])}
+            data = [{"id": row.pk, "items": [activity_line(links[item.booking_container_id]) for item in group]}
+                    for row, group in zip(page, groups)]
+        response = self.get_paginated_response(data)
+        response.data.update(summary=summary, as_of=stamp(now), kind=kind)
+        return response
+
     def retrieve(self, request, pk=None):
         row = self.get_object()
-        containers = [container_info(link, row.transport) for link in memberships(row)]
+        containers = [container_info(link, row.transport) for link in memberships().filter(booking__dossier=row)]
         result = overview(row, self.commercial(), timezone.now())
+        if self.commercial():
+            result["customer_instructions"] = row.transport.customer_instructions
         result.update(containers=containers, distribution=Counter(item["label"] for item in containers),
                       shipping_line=row.transport.shipping_line, empty_return_location=row.transport.empty_return_location)
         return Response(result)

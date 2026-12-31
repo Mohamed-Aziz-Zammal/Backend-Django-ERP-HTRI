@@ -14,6 +14,7 @@ from .test_planning import PlanningFixture
 
 class MonitoringTests(PlanningFixture, TestCase):
     url = "/api/v1/dossier-monitoring/"
+    direction = url + "direction/"
 
     def setUp(self):
         super().setUp()
@@ -39,12 +40,17 @@ class MonitoringTests(PlanningFixture, TestCase):
         for role in (None, DATA_ENTRY, COORDINATOR, DISPATCHER):
             if role:
                 self.login(role)
-            for url in (self.url, self.export):
+            for url in (self.url, self.export, self.direction):
                 self.assertEqual(self.client.get(url).status_code, 403)
         self.login(PLANNER)
+        self.assertEqual(self.client.get(self.direction).status_code, 403)
+        self.assertNotIn("customer_instructions", self.read(self.export))
         self.assertNotIn("total_price", self.read(self.export))
         self.assertNotIn("phone", self.read(self.url)["results"][0])
         self.login(DIRECTOR)
+        self.assertEqual(self.client.post(self.direction, {}).status_code, 405)
+        self.assertEqual(self.client.get(self.direction + "?view=bad").status_code, 400)
+        self.assertEqual(self.read(self.direction)["count"], 2)
         self.assertEqual(self.read(self.export)["total_price"], "900.000")
         self.assertEqual(self.read("/api/v1/dispatch/weekly/?day=2027-01-04")["total"], "0.000")
         self.assertEqual(self.client.post(self.url, {}).status_code, 405)
@@ -65,6 +71,19 @@ class MonitoringTests(PlanningFixture, TestCase):
         self.assertEqual(self.read(self.url + "?state=open")["count"], 2)
         self.assertEqual(self.client.get(self.url + "?flow=BAD").status_code, 400)
 
+    def test_direction_alerts_and_registered_containers(self):
+        DossierTransport.objects.filter(flow="EXPORT").update(
+            vessel_at=self.at + timedelta(hours=12), expected_quantity=6, customer_instructions="DEMO-AZIZ-Propre")
+        self.login(DIRECTOR)
+        result = self.read(self.direction + "?view=soon")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["summary"]["missing"], 1)
+        self.assertEqual(self.read(self.export)["customer_instructions"], "DEMO-AZIZ-Propre")
+        page = self.read(self.direction + "?view=containers&flow=EXPORT&search=DEMO-AZIZ-A")
+        self.assertEqual((page["summary"]["containers"], page["summary"]["registered_count"], page["count"]), (6, 2, 2))
+        self.assertEqual(page["results"][0]["stage"], "PLANNING")
+        self.assertEqual(self.read(self.direction + "?flow=IMPORT&view=late")["count"], 0)
+
     def test_new_dossiers_without_numbers_and_full_totals_across_pages(self):
         from logistics.models import Booking, Dossier
 
@@ -78,6 +97,7 @@ class MonitoringTests(PlanningFixture, TestCase):
         page = self.read(self.url + "?state=late&search=NEW&page=2")
         self.assertEqual(len(page["results"]), 1)
         self.assertEqual(page["summary"]["late"], 26)
+        self.assertEqual(self.read(self.direction + "?view=late&search=NEW&page=2")["count"], 26)
         self.assertEqual(page["summary"]["remaining"], 156)
         self.assertEqual(page["results"][0]["unregistered"], 6)
         empty = self.read(self.url + "?search=DEMO-AZIZ-ABSENT")
@@ -114,6 +134,7 @@ class MonitoringTests(PlanningFixture, TestCase):
         self.assertEqual(self.read(self.incoming)["state"], "running")
         self.assertEqual(self.read(self.url + "?state=running")["count"], 1)
         self.run_steps(item, "RETURNING", "RETURNED")
+        self.assertEqual(self.read(self.direction + "?view=completed&flow=IMPORT")["count"], 1)
         data = self.read(self.incoming)
         self.assertEqual((data["completed"], data["remaining"], data["state"]), (1, 0, "finished"))
         self.assertEqual(self.read(self.url + "?state=finished")["summary"]["open"], 1)
@@ -127,6 +148,9 @@ class MonitoringTests(PlanningFixture, TestCase):
         self.assertEqual(page["results"][0]["remaining"], 2)
         departure = timezone.now() + timedelta(minutes=1)
         schedule_exit(item.pk, self.operator, departure=departure)
+        parked = self.read(self.direction + "?view=park")
+        self.assertEqual((parked["count"], parked["summary"]["active"], parked["summary"]["ready"]), (1, 1, 1))
+        self.assertEqual(len(parked["results"][0]["items"][0]["trips"]), 2)
         item.refresh_from_db()
         assign(item.pk, self.operator, operation_id=item.park_operation_id, start=departure,
                end=departure + timedelta(hours=1), **self.resources)
@@ -140,9 +164,13 @@ class MonitoringTests(PlanningFixture, TestCase):
 
     def test_grouped_and_reused_numbers(self):
         first = self.release(self.links, "DIRECT")
-        for item in (first, self.links[1].dispatch_item):
+        for index, item in enumerate((first, self.links[1].dispatch_item)):
             self.run_steps(item, "TO_DEPOT", "COLLECTED", "TO_CLIENT", "AT_CLIENT", "LOADING", "LOADED",
                            "TO_PORT", "DELIVERED")
+            board = self.read(self.direction + "?view=" + ("completed" if index else "active"))
+            self.assertEqual(board["count"], 1)
+            self.assertEqual(board["summary"]["completed"], index)
+            self.assertEqual(len(board["results"][0]["items"]), 2)
         self.assertEqual(self.read(self.export)["state"], "finished")
         BookingContainer.objects.create(booking=self.inbound.booking, container=self.links[0].container)
         DossierTransport.objects.filter(flow="IMPORT").update(expected_quantity=2)

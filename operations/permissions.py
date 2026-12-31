@@ -6,6 +6,10 @@ class CanMonitorDossiers(HasAnyRole):
     allowed_roles = (DIRECTOR, PLANNER)
 
 
+class CanReadDirection(HasAnyRole):
+    allowed_roles = (DIRECTOR,)
+
+
 class CanReadBonuses(HasAnyRole):
     allowed_roles = (DIRECTOR, DISPATCHER)
 
