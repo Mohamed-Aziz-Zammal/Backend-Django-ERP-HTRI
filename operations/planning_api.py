@@ -1,10 +1,11 @@
-from django.db.models import F, OuterRef, Prefetch, Q
+from django.db.models import Count, F, Max, OuterRef, Prefetch, Q
 from django.db.models.functions import Coalesce
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from core.entry_api import EntryInput
+from . import execution
 from .models import DispatchItem, DispatchLoad
 from .permissions import CanCreateOperations, CanReceiveLoads
 from .planning import (
@@ -64,6 +65,7 @@ class LoadSerializer(serializers.ModelSerializer):
             result.append({
                 **describe(link, appointment, op.bt_number if op else None),
                 "item_id": item.pk, "approved": item.approved_at is not None,
+                **({"stage": execution.stage(item), "route": execution.route(item)} if load.sent_at and op else {}),
             })
         return result
 
@@ -79,11 +81,82 @@ def loads():
     return DispatchLoad.objects.prefetch_related(Prefetch("items", queryset=load_items()))
 
 
+def tracking_item(item):
+    link = item.booking_container
+    details = link.booking.dossier.transport
+    trip = execution.current(item)
+    step = execution.stage(item)
+    stamp = serializers.DateTimeField().to_representation
+    return {
+        **describe(link, item.operation.customer_requested_at or details.vessel_at, trip.bt_number),
+        "stage": step, "label": execution.LABELS[step], "route": execution.route(item),
+        "driver": trip.driver.full_name if trip.driver_id else None,
+        "ended_at": stamp(trip.actual_ended_at) if step in execution.FINAL and trip.actual_ended_at else None,
+        "parked_at": stamp(item.parked_at) if item.parked_at else None,
+        "exit_at": stamp(trip.planned_start_at) if item.park_operation_id else None,
+    }
+
+
+def tracking_rows(tab, term):
+    items = execution.sent_items()
+    if term:
+        matches = items.filter(
+            Q(booking_container__container__container_number__icontains=term) |
+            Q(booking_container__booking__booking_reference__icontains=term) |
+            Q(booking_container__booking__dossier__customer__name__icontains=term) |
+            Q(operation__bt_number__icontains=term) | Q(park_operation__bt_number__icontains=term)
+        )
+    else:
+        matches = items
+    # A search for one container must not hide an unfinished partner.
+    journeys = DispatchLoad.objects.filter(sent_at__isnull=False, items__isnull=False)
+    if term:
+        journeys = journeys.filter(pk__in=matches.order_by().values("load_id"))
+    journeys = journeys.annotate(
+        pending=Count("items", filter=~Q(items__stage__in=execution.FINAL)),
+        ended=Max(Coalesce("items__park_operation__actual_ended_at", "items__operation__actual_ended_at")),
+    )
+    counts = journeys.aggregate(active=Count("pk", filter=Q(pending__gt=0)),
+                                finished=Count("pk", filter=Q(pending=0)))
+    via_park = Q(route_override="PARK") | Q(route_override="", load__route="PARK")
+    park_filters = {
+        "park": Q(stage="PARKED"),
+        "incoming": Q(stage="TO_PARK"),
+        "planned": via_park & Q(parked_at__isnull=True) & ~Q(stage__in=(*execution.FINAL, "TO_PARK", "PARKED")),
+    }
+    counts.update(matches.aggregate(**{name: Count("pk", filter=rule) for name, rule in park_filters.items()}))
+    if tab in park_filters:
+        rows = matches.filter(park_filters[tab])
+        return (rows.order_by("parked_at", "pk") if tab == "park" else rows), counts
+    journeys = journeys.prefetch_related(Prefetch("items", queryset=items.order_by("pk")))
+    if tab == "finished":
+        return journeys.filter(pending=0).order_by("-ended", "-pk"), counts
+    return journeys.filter(pending__gt=0).order_by("priority", "pk"), counts
+
+
 class PlanningViewSet(viewsets.GenericViewSet):
     permission_classes = [CanCreateOperations]
     serializer_class = LoadSerializer
     queryset = loads()
     lookup_value_regex = "[0-9]{1,18}"
+
+    @action(detail=False, methods=["get"])
+    def tracking(self, request):
+        tab = request.query_params.get("tab", "active")
+        if tab not in ("active", "finished", "park", "incoming", "planned"):
+            raise serializers.ValidationError("Filtre inconnu.")
+        rows, counts = tracking_rows(tab, request.query_params.get("search", "").strip())
+        results = []
+        for row in self.paginate_queryset(rows):
+            individual = isinstance(row, DispatchItem)
+            load = row.load if individual else row
+            results.append({
+                "id": row.pk, "load": load.pk, "priority": load.priority,
+                "items": [tracking_item(row)] if individual else [tracking_item(i) for i in load.items.all()],
+            })
+        response = self.get_paginated_response(results)
+        response.data["counts"] = counts
+        return response
 
     def list(self, request):
         rows = self.get_queryset().filter(sent_at__isnull=request.query_params.get("sent") != "1")

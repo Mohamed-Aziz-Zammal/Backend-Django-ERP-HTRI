@@ -53,6 +53,31 @@ class ExecutionTests(PlanningFixture, TestCase):
     def available(self):
         return self.client.get(self.root + "availability/", self.slot).json()
 
+    def tracking(self, tab, search=""):
+        self.login(PLANNER)
+        response = self.client.get(self.base + "tracking/", {"tab": tab, "search": search})
+        self.assertEqual(response.status_code, 200)
+        self.login(DISPATCHER)
+        return response.json()
+
+    def test_tracking_group_requires_both_deliveries_even_when_searching(self):
+        self.release(self.links)
+        self.assign()
+        steps = ("TO_DEPOT", "COLLECTED", "TO_CLIENT", "AT_CLIENT", "LOADING", "LOADED", "TO_PORT", "DELIVERED")
+        self.steps(*steps)
+        board = self.tracking("active", "DEMO-AZIZ-A")
+        self.assertEqual(board["counts"]["finished"], 0)
+        self.assertEqual(board["count"], 1)
+        items = board["results"][0]["items"]
+        self.assertEqual([item["stage"] for item in items], ["DELIVERED", "ASSIGNED"])
+        self.assertNotIn("total_price", items[0])
+        self.pk = self.links[1].dispatch_item.pk
+        self.steps(*steps)
+        finished = self.tracking("finished")
+        self.assertEqual(finished["count"], 1)
+        self.assertEqual(finished["counts"]["active"], 0)
+        self.assertTrue(all(i["ended_at"] for i in finished["results"][0]["items"]))
+
     def test_rights(self):
         self.pk = 1
         for role in (None, DATA_ENTRY, COORDINATOR, PLANNER):
@@ -76,7 +101,16 @@ class ExecutionTests(PlanningFixture, TestCase):
         self.send("advance", 400, expected="LOADED")
         self.assertEqual(self.available()["trailer"]["available"], 0)
         self.send("reroute", destination="PARK")
-        self.steps("TO_PARK", "PARKED")
+        self.login(PLANNER)
+        sent_item = self.client.get(self.base + "?sent=1").json()["results"][0]["items"][0]
+        self.assertEqual((sent_item["route"], sent_item["stage"]), ("PARK", "LOADED"))
+        self.login(DISPATCHER)
+        self.assertEqual(self.tracking("planned")["count"], 1)
+        self.steps("TO_PARK")
+        self.assertEqual(self.tracking("incoming")["counts"], dict(
+            active=1, finished=0, park=0, planned=0, incoming=1))
+        self.steps("PARKED")
+        self.assertEqual(self.tracking("park")["results"][0]["items"][0]["stage"], "PARKED")
         self.assertEqual(self.available()["trailer"]["available"], 1)
         self.assertEqual(self.available()["vehicle"]["available"], 1)
         self.assertEqual(self.available()["driver"]["available"], 2)
@@ -93,6 +127,9 @@ class ExecutionTests(PlanningFixture, TestCase):
         self.assign(driver=self.second.pk, start=exit_at)
         self.assertEqual(self.detail()["stage"], "PARKED")
         self.steps("TO_PORT", "DELIVERED")
+        completed = self.tracking("finished")
+        self.assertEqual(completed["counts"]["park"], 0)
+        self.assertEqual(completed["results"][0]["items"][0]["driver"], self.second.full_name)
         info = self.detail()
         self.assertEqual(info["previous"]["driver"], self.driver.full_name)
         self.assertEqual(info["current"]["driver"], self.second.full_name)
@@ -125,6 +162,7 @@ class ExecutionTests(PlanningFixture, TestCase):
         self.steps("FROM_PORT", "TO_CLIENT", "AT_CLIENT", "UNLOADING", "UNLOADED")
         self.assertEqual(self.client.get(self.root).json()["counts"]["finished"], 0)
         self.steps("RETURNING", "RETURNED")
+        self.assertEqual(self.tracking("finished")["results"][0]["items"][0]["stage"], "RETURNED")
         self.assertEqual(self.inbound.container.movements.count(), 2)
         self.assertEqual(self.detail()["current"]["status"], "COMPLETED")
 

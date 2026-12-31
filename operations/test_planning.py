@@ -62,7 +62,7 @@ class PlanningTests(PlanningFixture, TestCase):
         for role in (None, COORDINATOR, DATA_ENTRY, DISPATCHER):
             if role:
                 self.login(role)
-            for path in (self.base, self.base + "candidates/"):
+            for path in (self.base, self.base + "candidates/", self.base + "tracking/"):
                 self.assertEqual(self.client.get(path).status_code, 403)
             for path in ("", "1/priority/", "1/reset/", "1/approve/"):
                 self.post(path, {}, 403)
